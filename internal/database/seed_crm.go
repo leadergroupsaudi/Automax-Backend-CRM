@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"strings"
 
 	"github.com/automax/backend/internal/models"
 	"github.com/google/uuid"
@@ -43,10 +44,15 @@ import (
 //   - UNIQUENESS AND DUPLICATE DETECTION (12 rows, and the whole of FRD §30).
 //     There is no unique constraint on a field def, and §30's fuzzy matching
 //     and merge flow is a feature in its own right.
-//   - FORMULA FIELDS (17 rows). The engine has Formula and RecomputeOn, but
-//     neither the expression language nor the roll-up triggers are settled, so
-//     each derived field carries the matrix's own wording as its formula: the
-//     specification of the field, not running code. They compute nothing yet.
+//   - FORMULA FIELDS. Five of the eight compute: a lead's and a contact's
+//     name, the lead score, and an opportunity's base and weighted value.
+//     Three do not, and say why in their help text. Territory Manager reads
+//     across a LINK, and a formula's reach is the record's own values, its
+//     children's and an ancestor's — there is no scope for a link. Follow-up
+//     Status and Days in Stage count from today, and a derived field is
+//     recomputed when the record is saved: a stored answer would be right on
+//     the day it was written and wrong every day after, so both belong in the
+//     read path rather than in a column.
 //
 // HOW THE MATRIX MAPS ONTO THE ENGINE'S OWN COLUMNS. The engine stores a
 // record's title in subject_en/subject_ar, and its search, follow-up tracker,
@@ -286,6 +292,11 @@ func crmSeedLookups(tx *gorm.DB) error {
 //
 // A CRM base of its own, rather than inheriting the Executive Office base,
 // because that one carries government wording (owning body, classification)
+// crmBaseReferencePattern is the abstract base's numbering. A concrete type
+// that declared no pattern of its own would inherit it, so it has to be a
+// pattern the engine can render.
+const crmBaseReferencePattern = "CRM-YYYY-NNNN"
+
 // on every field label, and a label is what the user reads.
 func crmSeedBaseType(tx *gorm.DB) (*models.PlatformRecordType, error) {
 	base := models.PlatformRecordType{
@@ -296,7 +307,7 @@ func crmSeedBaseType(tx *gorm.DB) (*models.PlatformRecordType, error) {
 		Icon:             "file-text",
 		IsAbstract:       true,
 		ReferenceMode:    models.PlatformReferenceModeOwn,
-		ReferencePattern: "CRM-YYYY-NNNN",
+		ReferencePattern: crmBaseReferencePattern,
 		ReferencePrefix:  "CRM",
 		Capabilities:     datatypes.JSON(`[]`),
 		IsActive:         true,
@@ -371,12 +382,13 @@ type crmFieldSpec struct {
 	// salesperson fills. "auto" is the engine's, "derived" is a formula.
 	provenance string
 	config     string // JSON; empty means {}
-	// formula is the matrix's own wording for a Formula row. The engine
-	// recomputes a derived field from this and from recompute_on; neither the
-	// expression language nor the roll-up triggers are settled, so it is
-	// carried as the specification of the field rather than as running code.
-	formula string
-	help    string
+	// formula is the expression the engine recomputes a derived field from,
+	// and recomputeOn declares the values it may name. A formula that names a
+	// value no dependency declares is a configuration error the conformance
+	// test catches, and a derived field with neither is simply not computed.
+	formula     string
+	recomputeOn string
+	help        string
 	// arUntranslated marks a label whose Arabic is the English wording
 	// because no Arabic has been signed off. The engine has a column for it,
 	// and a guessed Arabic label is worse than a visible English one.
@@ -423,6 +435,75 @@ func crmFromList(code string) string {
 	return fmt.Sprintf(`{"option_source":"lookup_category","code":%q}`, code)
 }
 
+// crmJSONOrEmpty is datatypes.JSON for a possibly-empty string. GORM writes a
+// zero-length JSON column as invalid SQL, so an absent recompute_on has to be
+// nil rather than "".
+func crmJSONOrEmpty(raw string) datatypes.JSON {
+	if raw == "" {
+		return nil
+	}
+	return datatypes.JSON(raw)
+}
+
+// crmNeeds declares the own fields a formula may name. A field listed here
+// must have a value or the formula does not run.
+func crmNeeds(fields ...string) string {
+	return crmDeps(fields, nil)
+}
+
+// crmNeedsOptional declares own fields the formula may name whether or not
+// they are filled in: an unfilled one stands in as its kind's empty value.
+// This is what makes a name out of parts, most of which are not required.
+func crmNeedsOptional(required []string, optional ...string) string {
+	return crmDeps(required, optional)
+}
+
+func crmDeps(required, optional []string) string {
+	parts := make([]string, 0, len(required)+len(optional))
+	for _, f := range required {
+		parts = append(parts, fmt.Sprintf(`{"scope":"own","field":%q}`, f))
+	}
+	for _, f := range optional {
+		parts = append(parts, fmt.Sprintf(`{"scope":"own","field":%q,"optional":true}`, f))
+	}
+	return "[" + strings.Join(parts, ",") + "]"
+}
+
+// crmFullName joins the parts of a person's name, skipping the ones nobody
+// filled in. Written once because Lead and Contact both need it and a
+// difference between them would show as two people's names formatted two ways.
+func crmFullName(parts ...string) string {
+	out := parts[0]
+	for _, p := range parts[1:] {
+		out += fmt.Sprintf(` + (%s == "" ? "" : " " + %s)`, p, p)
+	}
+	return "trim(" + out + ")"
+}
+
+// crmScore turns one qualification answer into points. The scale is 0-3 per
+// answer, and crmLeadScore totals the six and rescales to 0-100, so the score
+// is a percentage of the best possible answer set rather than an arbitrary
+// number that means nothing without the formula in front of you.
+func crmScore(field string, byAnswer [][2]string) string {
+	out := ""
+	for _, a := range byAnswer {
+		out += fmt.Sprintf(`%s == %q ? %s : `, field, a[0], a[1])
+	}
+	return "(" + out + "0)"
+}
+
+func crmLeadScore() string {
+	terms := []string{
+		crmScore("q_need", [][2]string{{"confirmed", "3"}, {"potential", "2"}}),
+		crmScore("q_budget", [][2]string{{"confirmed", "3"}, {"estimated", "2"}}),
+		crmScore("q_authority", [][2]string{{"decision_maker", "3"}, {"influencer", "2"}}),
+		crmScore("q_timeline", [][2]string{{"immediate", "3"}, {"1_3_months", "2"}, {"3_6_months", "1"}}),
+		crmScore("q_fit", [][2]string{{"high", "3"}, {"medium", "2"}, {"low", "1"}}),
+		crmScore("q_requirement", [][2]string{{"clearly_defined", "3"}, {"partially_defined", "2"}}),
+	}
+	return "round((" + strings.Join(terms, " + ") + ") * 100 / 18)"
+}
+
 func crmTypeSpecs() []crmTypeSpec {
 	req, never := models.PlatformRequiredAlways, models.PlatformRequiredNever
 	auto, derived := models.PlatformProvenanceAuto, models.PlatformProvenanceDerived
@@ -447,7 +528,7 @@ func crmTypeSpecs() []crmTypeSpec {
 				{key: "middle_name", label: "Middle Name", labelAr: "الاسم الأوسط", kind: text, required: never},
 				{key: "last_name_en", label: "Last Name (EN)", labelAr: "اسم العائلة", kind: text, required: never},
 				{key: "subject_ar", label: "Full Name (AR)", labelAr: "Full Name (AR)", kind: text, required: never, arUntranslated: true, matrixKey: "full_name_ar"},
-				{key: "subject_en", label: "Lead Name", labelAr: "Lead Name", kind: text, required: never, provenance: derived, formula: "First + Middle + Last", arUntranslated: true, matrixKey: "lead_name"},
+				{key: "subject_en", label: "Lead Name", labelAr: "Lead Name", kind: text, required: never, provenance: derived, formula: crmFullName("first_name_en", "middle_name", "last_name_en"), recomputeOn: crmNeedsOptional([]string{"first_name_en"}, "middle_name", "last_name_en"), arUntranslated: true, matrixKey: "lead_name"},
 				{key: "organization_name", label: "Organization Name", labelAr: "اسم المنشأة", kind: text, required: req, help: "Organization + Contact (not enforced by the engine yet). Free text until conversion creates or links the Account"},
 				{key: "account", label: "Existing Account", labelAr: "حساب قائم", kind: link, required: never, config: crmLinkTo(crmAccountTypeKey), help: "Set for existing-customer leads (upsell, renewal, referral)"},
 				{key: "designation", label: "Designation", labelAr: "المسمى الوظيفي", kind: text, required: never},
@@ -479,7 +560,7 @@ func crmTypeSpecs() []crmTypeSpec {
 				{key: "q_timeline", label: "Timeline", labelAr: "Timeline", kind: drop, required: never, config: crmDropdown([2]string{"immediate", "Immediate"}, [2]string{"1_3_months", "1-3 months"}, [2]string{"3_6_months", "3-6 months"}, [2]string{"later", "Later"}), arUntranslated: true},
 				{key: "q_fit", label: "Fit", labelAr: "Fit", kind: drop, required: never, config: crmDropdown([2]string{"high", "High"}, [2]string{"medium", "Medium"}, [2]string{"low", "Low"}), arUntranslated: true},
 				{key: "q_requirement", label: "Requirement Clarity", labelAr: "Requirement Clarity", kind: drop, required: never, config: crmDropdown([2]string{"clearly_defined", "Clearly Defined"}, [2]string{"partially_defined", "Partially Defined"}, [2]string{"unknown", "Unknown"}), arUntranslated: true},
-				{key: "lead_score", label: "Lead Score", labelAr: "Lead Score", kind: num, required: never, provenance: derived, formula: "Points per qualification answer (Profile Fit + Engagement + Requirement + Buying Intent)", help: "Rule-based formula in MVP 0; Cintrix scoring engine from MVP 1", arUntranslated: true},
+				{key: "lead_score", label: "Lead Score", labelAr: "Lead Score", kind: num, required: never, provenance: derived, formula: crmLeadScore(), recomputeOn: crmNeedsOptional(nil, "q_need", "q_budget", "q_authority", "q_timeline", "q_fit", "q_requirement"), help: "Out of 100: three points for the best answer to each of the six qualification questions. Replaced by the Cintrix scoring engine from MVP 1.", arUntranslated: true},
 				{key: "requirement", label: "Requirement", labelAr: "المتطلب", kind: long, required: never},
 				{key: "product_interest", label: "Product / Service Interest", labelAr: "Product / Service Interest", kind: multiSel, required: never, config: crmFromList("crm_product"), arUntranslated: true},
 				{key: "product_plan", label: "Product Plan", labelAr: "Product Plan", kind: drop, required: never, config: crmFromList("crm_product_plan"), help: "Confirm still used", arUntranslated: true},
@@ -495,7 +576,7 @@ func crmTypeSpecs() []crmTypeSpec {
 				{key: "remarks", label: "Remarks", labelAr: "ملاحظات", kind: long, required: never},
 				{key: "assigned_user_id", label: "Lead Owner", labelAr: "Lead Owner", kind: user, required: req, help: "Default: Creator (not applied by the engine yet).", arUntranslated: true, matrixKey: "lead_owner"},
 				{key: "sales_team", label: "Sales Team", labelAr: "فريق المبيعات", kind: link, required: never, config: crmLinkTo(crmSalesTeamTypeKey)},
-				{key: "territory_manager", label: "Territory Manager", labelAr: "Territory Manager", kind: user, required: never, provenance: derived, formula: "From Territory", arUntranslated: true},
+				{key: "territory_manager", label: "Territory Manager", labelAr: "Territory Manager", kind: user, required: never, provenance: derived, help: "The manager of the lead's territory. Not computed yet: a formula can read the record's own values, its children's and an ancestor's, but the territory is a LINK, and the engine has no scope for reading across one.", arUntranslated: true},
 				{key: "assigned_to", label: "Assigned Salesperson", labelAr: "Assigned Salesperson", kind: user, required: never, arUntranslated: true},
 				{key: "assigned_on", label: "Assignment Date", labelAr: "Assignment Date", kind: dateTime, required: never, provenance: auto, help: "Set by the Assigned transition", arUntranslated: true},
 				{key: "sla_due", label: "SLA Due", labelAr: "SLA Due", kind: dateTime, required: never, provenance: auto, help: "Timer from the lead-source SLA (30 min to 1 business day)", arUntranslated: true},
@@ -503,7 +584,7 @@ func crmTypeSpecs() []crmTypeSpec {
 				{key: "last_contact_date", label: "Last Contact Date", labelAr: "Last Contact Date", kind: date, required: never, arUntranslated: true},
 				{key: "due_date", label: "Next Follow-up Date", labelAr: "Next Follow-up Date", kind: dateTime, required: never, arUntranslated: true, matrixKey: "next_followup"},
 				{key: "next_action", label: "Next Action", labelAr: "الإجراء التالي", kind: text, required: never},
-				{key: "followup_status", label: "Follow-up Status", labelAr: "Follow-up Status", kind: text, required: never, provenance: derived, formula: "Pending / Due today / Overdue from Next Follow-up Date", arUntranslated: true},
+				{key: "followup_status", label: "Follow-up Status", labelAr: "Follow-up Status", kind: text, required: never, provenance: derived, help: "Pending, due today or overdue, from the next follow-up date. Not computed yet: it depends on today's date, and a derived field is recomputed when the record is saved, so a stored answer would be right on the day it was written and wrong every day after. It belongs in the read path.", arUntranslated: true},
 				{key: "opportunity", label: "Converted Opportunity", labelAr: "Converted Opportunity", kind: link, required: never, config: crmLinkTo(crmOpportunityTypeKey), arUntranslated: true},
 				{key: "contact", label: "Converted Contact", labelAr: "Converted Contact", kind: link, required: never, config: crmLinkTo(crmContactTypeKey), arUntranslated: true},
 				{key: "qualified_by", label: "Qualified By", labelAr: "Qualified By", kind: user, required: never, provenance: auto, help: "Set by the Qualified transition", arUntranslated: true},
@@ -549,7 +630,7 @@ func crmTypeSpecs() []crmTypeSpec {
 				{key: "salutation", label: "Salutation", labelAr: "اللقب", kind: drop, required: never, config: crmDropdown([2]string{"mr", "Mr"}, [2]string{"ms", "Ms"}, [2]string{"dr", "Dr"}, [2]string{"eng", "Eng."})},
 				{key: "first_name_en", label: "First Name (EN)", labelAr: "الاسم الأول", kind: text, required: req},
 				{key: "last_name_en", label: "Last Name (EN)", labelAr: "اسم العائلة", kind: text, required: never},
-				{key: "subject_en", label: "Full Name", labelAr: "Full Name", kind: text, required: never, provenance: derived, formula: "First + Last", arUntranslated: true, matrixKey: "full_name"},
+				{key: "subject_en", label: "Full Name", labelAr: "Full Name", kind: text, required: never, provenance: derived, formula: crmFullName("first_name_en", "last_name_en"), recomputeOn: crmNeedsOptional([]string{"first_name_en"}, "last_name_en"), arUntranslated: true, matrixKey: "full_name"},
 				{key: "subject_ar", label: "Full Name (AR)", labelAr: "Full Name (AR)", kind: text, required: never, arUntranslated: true, matrixKey: "full_name_ar"},
 				{key: "job_title", label: "Job Title", labelAr: "المسمى الوظيفي", kind: text, required: never},
 				{key: "department", label: "Department", labelAr: "الإدارة", kind: text, required: never},
@@ -596,9 +677,9 @@ func crmTypeSpecs() []crmTypeSpec {
 				{key: "estimated_value", label: "Estimated Value", labelAr: "Estimated Value", kind: num, required: never, help: "Amount in the record's currency.", arUntranslated: true},
 				{key: "discount_pct", label: "Discount %", labelAr: "Discount %", kind: pct, required: never, help: "Above threshold sends the deal to Commercial Approval", arUntranslated: true},
 				{key: "expected_value", label: "Expected Value", labelAr: "Expected Value", kind: num, required: never, help: "Amount in the record's currency. Sum of Product Lines once MVP 2 adds them", arUntranslated: true},
-				{key: "expected_value_base", label: "Expected Value (SAR)", labelAr: "Expected Value (SAR)", kind: num, required: never, provenance: derived, formula: "Expected Value x Exchange Rate", arUntranslated: true},
+				{key: "expected_value_base", label: "Expected Value (SAR)", labelAr: "Expected Value (SAR)", kind: num, required: never, provenance: derived, formula: "expected_value * exchange_rate", recomputeOn: crmNeedsOptional(nil, "expected_value", "exchange_rate"), help: "The expected value in the house currency. An unset exchange rate counts as zero rather than as one: a rate nobody has entered is not the same as parity.", arUntranslated: true},
 				{key: "probability", label: "Probability", labelAr: "الاحتمالية", kind: pct, required: req, help: "Default: From stage (not applied by the engine yet)."},
-				{key: "weighted_value", label: "Weighted Value", labelAr: "Weighted Value", kind: num, required: never, provenance: derived, formula: "Expected Value x Probability", arUntranslated: true},
+				{key: "weighted_value", label: "Weighted Value", labelAr: "Weighted Value", kind: num, required: never, provenance: derived, formula: "round(expected_value * probability / 100)", recomputeOn: crmNeedsOptional([]string{"probability"}, "expected_value"), help: "Expected value weighted by the stage's probability, which the matrix records as a percentage.", arUntranslated: true},
 				{key: "final_value", label: "Final Value", labelAr: "Final Value", kind: num, required: never, help: "Amount in the record's currency.", arUntranslated: true},
 				{key: "assigned_user_id", label: "Sales Owner", labelAr: "Sales Owner", kind: user, required: req, help: "Default: Creator (not applied by the engine yet).", arUntranslated: true, matrixKey: "sales_owner"},
 				{key: "sales_team", label: "Sales Team", labelAr: "فريق المبيعات", kind: link, required: never, config: crmLinkTo(crmSalesTeamTypeKey)},
@@ -625,7 +706,7 @@ func crmTypeSpecs() []crmTypeSpec {
 				{key: "lost_remarks", label: "Lost Remarks", labelAr: "Lost Remarks", kind: long, required: never, arUntranslated: true},
 				{key: "lost_date", label: "Lost Date", labelAr: "Lost Date", kind: date, required: never, provenance: auto, help: "Set by the Lost transition", arUntranslated: true},
 				{key: "stage_entered_on", label: "Stage Entered On", labelAr: "Stage Entered On", kind: dateTime, required: never, provenance: auto, help: "Set on every stage transition", arUntranslated: true},
-				{key: "days_in_stage", label: "Days in Stage", labelAr: "Days in Stage", kind: num, required: never, provenance: derived, formula: "Today - Stage Entered On", arUntranslated: true},
+				{key: "days_in_stage", label: "Days in Stage", labelAr: "Days in Stage", kind: num, required: never, provenance: derived, help: "Days since the opportunity entered its current stage. Not computed yet, for the same reason as a lead's follow-up status: it counts from today, and nothing re-saves the record at midnight.", arUntranslated: true},
 				{key: "first_response_hours", label: "First Response (hours)", labelAr: "First Response (hours)", kind: num, required: never, help: "Legacy; kept for migrated records", arUntranslated: true},
 				{key: "tender_no", label: "Tender Number", labelAr: "Tender Number", kind: text, required: never, arUntranslated: true},
 				{key: "tender_link", label: "Tender Link", labelAr: "Tender Link", kind: url, required: never, arUntranslated: true},
@@ -806,6 +887,7 @@ func crmSeedType(tx *gorm.DB, spec crmTypeSpec, baseID uuid.UUID) (*models.Platf
 			Provenance:     prov,
 			RequiredMode:   f.required,
 			Formula:        f.formula,
+			RecomputeOn:    crmJSONOrEmpty(f.recomputeOn),
 			SortOrder:      100 + i,
 			HelpText:       f.help,
 			ArUntranslated: f.arUntranslated,
@@ -1003,9 +1085,37 @@ type crmWorkflowSpec struct {
 	transitions                              []crmTransitionSpec
 }
 
+// crmRestingWorkflow is the workflow for a record type the matrix gives no
+// stages: one state, no transitions, nothing for a salesperson to do.
+//
+// It exists because a record's state is not optional to the engine. Every
+// record is created in its type's initial state, and ResolveWorkflowForType
+// refuses a type that has no workflow bound to it — so without this an
+// Account, a Contact, a Call log, a Competitor, a Territory and a Sales team
+// could be configured but never created. Six of the eleven types.
+//
+// A single state is also the truthful configuration. These records have no
+// lifecycle: an account is an account. Inventing stages for them would put
+// buttons in front of a salesperson that move nothing.
+func crmRestingWorkflow(typeKey, code, name, nameAr string) crmWorkflowSpec {
+	return crmWorkflowSpec{
+		typeKey: typeKey, code: code, name: name, nameAr: nameAr,
+		description: "One state: this record has no stages.",
+		states: []crmStateSpec{
+			{code: "active", name: "Active", nameAr: "نشط", stateType: "initial", color: "#16294A"},
+		},
+	}
+}
+
 func crmWorkflowSpecs() []crmWorkflowSpec {
 	const initial, normal, terminal = "initial", "normal", "terminal"
 	return []crmWorkflowSpec{
+		crmRestingWorkflow(crmAccountTypeKey, "crm_account", "Account record", "سجل الحساب"),
+		crmRestingWorkflow(crmContactTypeKey, "crm_contact", "Contact record", "سجل جهة الاتصال"),
+		crmRestingWorkflow(crmCallLogTypeKey, "crm_call_log", "Call log record", "سجل المكالمة"),
+		crmRestingWorkflow(crmCompetitorTypeKey, "crm_competitor", "Competitor record", "سجل المنافس"),
+		crmRestingWorkflow(crmTerritoryTypeKey, "crm_territory", "Territory record", "سجل النطاق"),
+		crmRestingWorkflow(crmSalesTeamTypeKey, "crm_sales_team", "Sales team record", "سجل فريق المبيعات"),
 		{
 			typeKey: crmLeadTypeKey, code: "crm_lead", name: "Lead lifecycle", nameAr: "دورة حياة العميل المحتمل",
 			description: "New to converted, with the qualification answers gated on qualifying.",

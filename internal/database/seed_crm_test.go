@@ -291,27 +291,58 @@ func TestCRMFieldsAreNeverConditionalWithoutARule(t *testing.T) {
 	}
 }
 
-// Every type the CRM seeds must get a workflow. A type with none has no state,
-// so no stage gate on it can ever fire and no pipeline can show it.
-func TestEveryCRMTypeHasAWorkflow(t *testing.T) {
-	// Only the types the matrix gives a Workflow state field: Lead, Opportunity,
-	// Task, Meeting and Campaign. Account, Contact, Call Log, Competitor,
-	// Territory and Sales Team have no lifecycle in the matrix, and inventing
-	// one for them would put a stage picker on a form that has no stages.
-	wantWorkflow := map[string]bool{
+// EVERY concrete type must have a workflow, because a record's state is not
+// optional: the engine creates each record in its type's initial state and
+// ResolveWorkflowForType refuses a type with none, so a type without one can
+// be configured but never hold a record.
+//
+// What the matrix decides is not WHETHER a type has a workflow but whether it
+// has a LIFECYCLE. Lead, Opportunity, Task, Meeting and Campaign have stages a
+// salesperson moves a record through. The other six get one resting state and
+// no transitions, which is what "this record has no stages" looks like when
+// state is mandatory — and it must stay that way, because a second state on
+// one of them is a stage picker on a form that has no stages.
+func TestEveryCRMTypeHasAWorkflowAndOnlyTheRightOnesHaveStages(t *testing.T) {
+	wantLifecycle := map[string]bool{
 		crmLeadTypeKey: true, crmOpportunityTypeKey: true, crmTaskTypeKey: true,
 		crmMeetingTypeKey: true, crmCampaignTypeKey: true,
 	}
-	bound := map[string]bool{}
+	byType := map[string]crmWorkflowSpec{}
 	for _, wf := range crmWorkflowSpecs() {
-		bound[wf.typeKey] = true
-	}
-	for _, spec := range crmTypeSpecs() {
-		if wantWorkflow[spec.key] && !bound[spec.key] {
-			t.Errorf("record type %q has a lifecycle in the matrix but no workflow", spec.key)
+		if _, dup := byType[wf.typeKey]; dup {
+			t.Errorf("record type %q is bound to two workflows; the engine refuses anything but exactly one", wf.typeKey)
 		}
-		if !wantWorkflow[spec.key] && bound[spec.key] {
-			t.Errorf("record type %q has a workflow the matrix does not give it", spec.key)
+		byType[wf.typeKey] = wf
+	}
+
+	for _, spec := range crmTypeSpecs() {
+		if spec.key == crmBaseTypeKey {
+			continue // abstract: holds no records, so it needs no state
+		}
+		wf, ok := byType[spec.key]
+		if !ok {
+			t.Errorf("record type %q has no workflow, so no record of it could ever be created", spec.key)
+			continue
+		}
+		initials := 0
+		for _, st := range wf.states {
+			if st.stateType == "initial" {
+				initials++
+			}
+		}
+		if initials != 1 {
+			t.Errorf("record type %q has %d initial states; the engine needs exactly one", spec.key, initials)
+		}
+		if wantLifecycle[spec.key] {
+			if len(wf.states) < 2 || len(wf.transitions) == 0 {
+				t.Errorf("record type %q has a lifecycle in the matrix but its workflow has %d states and %d transitions",
+					spec.key, len(wf.states), len(wf.transitions))
+			}
+			continue
+		}
+		if len(wf.states) != 1 || len(wf.transitions) != 0 {
+			t.Errorf("record type %q has no lifecycle in the matrix, so its workflow must be one resting state and no transitions; got %d states and %d transitions",
+				spec.key, len(wf.states), len(wf.transitions))
 		}
 	}
 }
@@ -371,5 +402,29 @@ func TestApprovalTransitionsAreApproverOnly(t *testing.T) {
 	}
 	if checked == 0 {
 		t.Fatal("no approval-stamped transition was checked; this test would pass on a seed that lost its approval capability entirely")
+	}
+}
+
+// A pattern the engine's parser refuses makes its type UNCREATABLE: every
+// create calls allocateReference first, so the record never reaches the
+// database and nothing but a 500 shows the configuration is wrong. This is
+// how `CON-NNNNN` was caught — the matrix numbers six of the eleven types
+// without a year, and the engine's own-sequence grammar required one.
+//
+// It checks against platformPatternRenders, the hand-kept mirror of
+// services.parsePlatformPattern in seed_platform_pilot_test.go (package
+// services imports package database, so a test here cannot call the real
+// parser). Mutation: change crm_contact's pattern to `CON-NNNNN-X`.
+func TestEveryCRMReferencePatternCanBeRendered(t *testing.T) {
+	for _, spec := range crmTypeSpecs() {
+		if err := platformPatternRenders(spec.pattern, ""); err != nil {
+			t.Errorf("type %q: pattern %q cannot be rendered, so no record of it could ever be created: %v",
+				spec.key, spec.pattern, err)
+		}
+	}
+	// The abstract base holds no records, but a concrete type that inherits
+	// its pattern would, so the base's pattern must render too.
+	if err := platformPatternRenders(crmBaseReferencePattern, ""); err != nil {
+		t.Errorf("CRM base: pattern %q cannot be rendered: %v", crmBaseReferencePattern, err)
 	}
 }
