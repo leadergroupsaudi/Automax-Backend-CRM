@@ -33,6 +33,11 @@ type ReportService interface {
 	// built; with it unset, a record type is not a data source.
 	SetPlatformSource(records repository.PlatformRecordRepository, types repository.PlatformRecordTypeRepository)
 
+	// AggregateReport answers one grouped question about a record type: how
+	// many records per group, and the metric over them. It is what a
+	// dashboard tile is built from.
+	AggregateReport(ctx context.Context, req *models.ReportAggregateRequest) ([]models.ReportAggregateRow, error)
+
 	// Report CRUD
 	CreateReport(ctx context.Context, req *models.ReportCreateRequest, userID uuid.UUID) (*models.ReportResponse, error)
 	GetReport(ctx context.Context, id uuid.UUID, userID uuid.UUID) (*models.ReportResponse, error)

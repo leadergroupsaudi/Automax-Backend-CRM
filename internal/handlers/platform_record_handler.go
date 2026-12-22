@@ -88,9 +88,14 @@ func NewPlatformRecordHandler(
 // and the Platform register is a statutory audit trail — what deletion means there
 // (soft or hard, across the partitions, with platform_record_links pointing both
 // ways, with an issued reference that must never be reused) is a design
-// question this plan does not settle. The same goes for a stats aggregate:
-// nothing computes one, and a count query invented at the HTTP boundary would
-// not respect §7.11 row-level visibility the way List does.
+// question this plan does not settle.
+//
+// There is no stats aggregate HERE for the reason there was never one
+// anywhere: a count query invented at the HTTP boundary would not respect
+// §7.11 row-level visibility the way List does. That objection is about where
+// the query is built, so the aggregate lives where the answer is yes -
+// repository.ReportAggregate, built from applyPlatformRecordFilters, served
+// at POST /admin/reports/aggregate.
 func (h *PlatformRecordHandler) RegisterRoutes(r fiber.Router, perm PlatformPermissionMiddleware, typePerm PlatformTypePermissionMiddleware) {
 	// THE MODULE-LEVEL CODE STAYS on every route. typePerm NARROWS it: it
 	// runs second, reads the user the module-level guard has just loaded into

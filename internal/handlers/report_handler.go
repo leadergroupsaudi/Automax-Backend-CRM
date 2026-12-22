@@ -102,8 +102,14 @@ func reportColumnFields(columns []models.ReportColumnConfig) []models.ColumnFiel
 // source the server does not serve is the caller naming something that does not
 // exist, so it answers 400; everything else is ours and answers 500.
 func reportQueryError(c *fiber.Ctx, err error) error {
-	if errors.Is(err, services.ErrUnsupportedDataSource) {
+	switch {
+	case errors.Is(err, services.ErrUnsupportedDataSource),
+		errors.Is(err, repository.ErrPlatformReportBadField),
+		errors.Is(err, repository.ErrPlatformAggregateBadMetric):
 		return utils.ErrorResponse(c, fiber.StatusBadRequest, err.Error())
+	case errors.Is(err, repository.ErrPlatformReportUnscoped):
+		// The caller could not be resolved, so nothing can be shown to them.
+		return utils.ErrorResponse(c, fiber.StatusForbidden, i18n.T(c.UserContext(), "access_denied"))
 	}
 	return utils.InternalErrorResponse(c, err, i18n.T(c.UserContext(), "internal_server_error"))
 }
@@ -526,6 +532,31 @@ func (h *ReportHandler) QueryReport(c *fiber.Ctx) error {
 	}
 
 	return c.JSON(result)
+}
+
+// AggregateReport answers one grouped question: how many records per group and
+// the metric over them. A dashboard built on the query endpoint would add up a
+// PAGE of rows in the browser, which is the wrong number and looks like the
+// right one.
+func (h *ReportHandler) AggregateReport(c *fiber.Ctx) error {
+	var req models.ReportAggregateRequest
+	if err := c.BodyParser(&req); err != nil {
+		return utils.ErrorResponse(c, fiber.StatusBadRequest, i18n.T(c.UserContext(), "invalid_request_body"))
+	}
+	if validationErrors := validation.ValidateStruct(c.UserContext(), &req); validationErrors != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"success": false,
+			"errors":  validationErrors,
+		})
+	}
+
+	scopedFilters, ctx := h.injectReportScope(c, c.UserContext(), req.DataSource, req.Filters)
+	req.Filters = scopedFilters
+	rows, err := h.service.AggregateReport(ctx, &req)
+	if err != nil {
+		return reportQueryError(c, err)
+	}
+	return utils.SuccessResponse(c, fiber.StatusOK, i18n.T(ctx, "report_executed"), rows)
 }
 
 func (h *ReportHandler) ExportReport(c *fiber.Ctx) error {

@@ -164,6 +164,33 @@ type ReportExportOptions struct {
 	Timezone         string `json:"timezone"` // IANA timezone e.g. "Asia/Kolkata", "Asia/Riyadh"
 }
 
+// ReportAggregateRequest asks one grouped question of one data source: how
+// many records are in each group, and what the metric over them is. It is what
+// a dashboard tile and a pipeline board are built from - neither wants a page
+// of rows it would have to add up in the browser, and adding up a PAGE gives
+// the wrong answer anyway.
+type ReportAggregateRequest struct {
+	DataSource string               `json:"data_source" validate:"required"`
+	Filters    []ReportFilterConfig `json:"filters"`
+	// GroupBy is the field the rows are grouped by. Empty asks for one row:
+	// the total across everything the filters leave.
+	GroupBy string `json:"group_by"`
+	// Metric is count, sum, avg, min or max. Empty means count.
+	Metric      string `json:"metric" validate:"omitempty,oneof=count sum avg min max"`
+	MetricField string `json:"metric_field"`
+	Limit       int    `json:"limit"`
+}
+
+// ReportAggregateRow is one group. Value is null when no metric was asked for,
+// or when every record in the group has the field empty - which is not zero,
+// and a chart drawing it as zero would be stating something false.
+type ReportAggregateRow struct {
+	Group   string   `json:"group"`
+	GroupID string   `json:"group_id,omitempty"`
+	Count   int64    `json:"count"`
+	Value   *float64 `json:"value"`
+}
+
 // ReportQueryRequest is used for ad-hoc report queries without saving
 type ReportQueryRequest struct {
 	DataSource string               `json:"data_source" validate:"required"`

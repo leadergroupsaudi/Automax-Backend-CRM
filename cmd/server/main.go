@@ -1239,6 +1239,7 @@ func main() {
 	reports.Post("/preview", authMiddleware.RequirePermission("reports:view"), reportHandler.PreviewReport)
 	reports.Post("/query", authMiddleware.RequirePermission("reports:view"), reportHandler.QueryReport)
 	reports.Post("/export", authMiddleware.RequirePermission("reports:view"), reportHandler.ExportReport)
+	reports.Post("/aggregate", authMiddleware.RequirePermission("reports:view"), reportHandler.AggregateReport)
 	reports.Get("/:id", authMiddleware.RequirePermission("reports:view"), reportHandler.GetReport)
 	reports.Put("/:id", authMiddleware.RequirePermission("reports:update"), reportHandler.UpdateReport)
 	reports.Delete("/:id", authMiddleware.RequirePermission("reports:delete"), reportHandler.DeleteReport)

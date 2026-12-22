@@ -357,3 +357,146 @@ func (r *platformRecordRepository) SubjectsByID(ctx context.Context, scope *mode
 	}
 	return out, nil
 }
+
+// ── Aggregation ──────────────────────────────────────────────────────────
+//
+// A register answers "which records"; a dashboard answers "how many" and "how
+// much". Until now nothing answered the second, and the comment on the record
+// routes said why: a count invented at the HTTP boundary would not respect the
+// §7.11 row-level rules the way List does.
+//
+// That objection is about WHERE the query is built, not about counting. This
+// one is built here, from applyPlatformRecordFilters - the same predicate List
+// uses - so a total can never include a record its reader could not open.
+
+// Metrics an aggregate can ask for.
+const (
+	PlatformAggregateCount = "count"
+	PlatformAggregateSum   = "sum"
+	PlatformAggregateAvg   = "avg"
+	PlatformAggregateMin   = "min"
+	PlatformAggregateMax   = "max"
+)
+
+var platformAggregateFuncs = map[string]string{
+	PlatformAggregateSum: "SUM",
+	PlatformAggregateAvg: "AVG",
+	PlatformAggregateMin: "MIN",
+	PlatformAggregateMax: "MAX",
+}
+
+// ErrPlatformAggregateBadMetric marks a metric the aggregate cannot compute,
+// or one asked for without the field to compute it over.
+var ErrPlatformAggregateBadMetric = errors.New("unknown report metric")
+
+// PlatformAggregateQuery asks one question of one record type: grouped by
+// GroupBy, how many records are there and what is Metric of MetricField?
+type PlatformAggregateQuery struct {
+	Scope   *models.PlatformRecordFilter
+	Columns map[string]PlatformReportColumn
+	Filters []models.ReportFilterConfig
+	// GroupBy is the field the rows are grouped by. Empty groups everything
+	// into one row, which is how a single total is asked for.
+	GroupBy     string
+	Metric      string
+	MetricField string
+	// Limit bounds the number of groups. A group-by on a free-text field
+	// would otherwise return a row per distinct value, which is a report
+	// nobody asked for and a response nobody can render.
+	Limit int
+}
+
+// PlatformAggregateRow is one group: its key, how many records it holds, and
+// the metric over them. Value is nil when no metric was asked for, or when
+// every record in the group has the field empty - which is not zero, and a
+// chart that drew it as zero would be lying.
+type PlatformAggregateRow struct {
+	Group string   `json:"group"`
+	Count int64    `json:"count"`
+	Value *float64 `json:"value"`
+}
+
+const platformAggregateMaxGroups = 200
+
+// ReportAggregate counts and totals the caller's visible records, grouped.
+func (r *platformRecordRepository) ReportAggregate(ctx context.Context, aq PlatformAggregateQuery) ([]PlatformAggregateRow, error) {
+	if aq.Scope == nil {
+		return nil, ErrPlatformReportUnscoped
+	}
+	rq := PlatformReportQuery{Scope: aq.Scope, Columns: aq.Columns, Filters: aq.Filters}
+
+	groupExpr := "''"
+	if aq.GroupBy != "" {
+		expr, err := platformReportExpr(&rq, aq.GroupBy)
+		if err != nil {
+			return nil, err
+		}
+		groupExpr = expr
+	}
+
+	// COALESCE so a group with no value is one group rather than one row per
+	// NULL - Postgres groups NULLs together, but the empty string and NULL
+	// would otherwise be two groups that mean the same thing to a reader.
+	selects := []string{"COALESCE(" + groupExpr + "::text, '') AS group_key", "COUNT(*) AS count"}
+	if aq.Metric != "" && aq.Metric != PlatformAggregateCount {
+		fn, ok := platformAggregateFuncs[aq.Metric]
+		if !ok {
+			return nil, fmt.Errorf("%w: %q", ErrPlatformAggregateBadMetric, aq.Metric)
+		}
+		if aq.MetricField == "" {
+			return nil, fmt.Errorf("%w: %q needs a field to compute over", ErrPlatformAggregateBadMetric, aq.Metric)
+		}
+		// The metric is always numeric, whatever the column's declared type:
+		// summing text is not a question with an answer.
+		metricRq := rq
+		metricRq.Columns = map[string]PlatformReportColumn{
+			aq.MetricField: {Key: aq.MetricField, Type: PlatformReportNumber},
+		}
+		if _, isColumn := platformReportRecordColumns[aq.MetricField]; isColumn {
+			return nil, fmt.Errorf("%w: %q is not a number", ErrPlatformAggregateBadMetric, aq.MetricField)
+		}
+		metricExpr, err := platformReportExpr(&metricRq, aq.MetricField)
+		if err != nil {
+			return nil, err
+		}
+		selects = append(selects, fn+"("+metricExpr+") AS value")
+	}
+
+	q, err := applyPlatformRecordFilters(r.db.WithContext(ctx).Model(&models.PlatformRecord{}), aq.Scope)
+	if err != nil {
+		return nil, err
+	}
+	q, err = applyPlatformReportFilters(q, &rq)
+	if err != nil {
+		return nil, err
+	}
+
+	limit := aq.Limit
+	if limit < 1 || limit > platformAggregateMaxGroups {
+		limit = platformAggregateMaxGroups
+	}
+
+	var rows []struct {
+		GroupKey string
+		Count    int64
+		Value    *float64
+	}
+	// GROUP BY and ORDER BY take the expressions themselves, not the select
+	// ordinals: GORM quotes "1" as a column name, and there is no column
+	// called 1. The biggest group first, because that is the order a reader
+	// wants and the one a truncated list should keep.
+	if err := q.
+		Select(strings.Join(selects, ", ")).
+		Group(groupExpr).
+		Order("COUNT(*) DESC").
+		Limit(limit).
+		Scan(&rows).Error; err != nil {
+		return nil, fmt.Errorf("aggregate platform records: %w", err)
+	}
+
+	out := make([]PlatformAggregateRow, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, PlatformAggregateRow{Group: row.GroupKey, Count: row.Count, Value: row.Value})
+	}
+	return out, nil
+}

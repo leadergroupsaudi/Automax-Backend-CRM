@@ -203,3 +203,41 @@ func TestReportOperatorsOnARecordTypeMatchTheBuilder(t *testing.T) {
 		t.Errorf("not_contains dropped the records with no value:\n%s", sql)
 	}
 }
+
+// A dashboard tile asked through the row endpoint adds up a PAGE of rows,
+// which is the wrong number and looks like the right one. The aggregate
+// answers it in the database - under the same visibility predicate the
+// register uses, which is the whole reason it lives here and not at the
+// HTTP boundary.
+func TestAggregateRefusesWhatItCannotAnswer(t *testing.T) {
+	repo := &platformRecordRepository{db: platformDryRunDB(t)}
+	scope := &models.PlatformRecordFilter{UserID: uuid.New(), IsAdmin: true}
+
+	if _, err := repo.ReportAggregate(context.Background(), PlatformAggregateQuery{}); !errors.Is(err, ErrPlatformReportUnscoped) {
+		t.Errorf("an unscoped aggregate returned %v, want ErrPlatformReportUnscoped", err)
+	}
+
+	cases := []struct {
+		name string
+		q    PlatformAggregateQuery
+		want error
+	}{
+		{"a metric nobody implemented",
+			PlatformAggregateQuery{Scope: scope, Metric: "median", MetricField: "lead_score"},
+			ErrPlatformAggregateBadMetric},
+		{"a sum with nothing to sum",
+			PlatformAggregateQuery{Scope: scope, Metric: PlatformAggregateSum},
+			ErrPlatformAggregateBadMetric},
+		{"a sum over text",
+			PlatformAggregateQuery{Scope: scope, Metric: PlatformAggregateSum, MetricField: "reference"},
+			ErrPlatformAggregateBadMetric},
+		{"a group key that is not an identifier",
+			PlatformAggregateQuery{Scope: scope, GroupBy: "state_id; DROP TABLE x"},
+			ErrPlatformReportBadField},
+	}
+	for _, c := range cases {
+		if _, err := repo.ReportAggregate(context.Background(), c.q); !errors.Is(err, c.want) {
+			t.Errorf("%s: got %v, want %v", c.name, err, c.want)
+		}
+	}
+}

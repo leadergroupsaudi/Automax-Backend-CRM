@@ -90,6 +90,10 @@ type PlatformRecordRepository interface {
 	// the scope makes visible: a link may point at a record its holder cannot
 	// read.
 	SubjectsByID(ctx context.Context, scope *models.PlatformRecordFilter, ids []uuid.UUID) (map[uuid.UUID][2]string, error)
+	// ReportAggregate counts and totals the caller's visible records,
+	// grouped by one field. It is built from the same predicate List is, so
+	// a total can never include a record its reader could not open.
+	ReportAggregate(ctx context.Context, aq PlatformAggregateQuery) ([]PlatformAggregateRow, error)
 	CreateLink(ctx context.Context, link *models.PlatformRecordLink) error
 	LinksFrom(ctx context.Context, recordID uuid.UUID) ([]models.PlatformRecordLink, error)
 	// DeleteLink removes one link row. Links carry no deleted_at, so this is

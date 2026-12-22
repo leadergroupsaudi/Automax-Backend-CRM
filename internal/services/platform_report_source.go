@@ -554,3 +554,157 @@ func platformDataSourceFields(fields []models.PlatformFieldDef) []models.DataSou
 	}
 	return out
 }
+
+// ── Aggregation ──────────────────────────────────────────────────────────
+
+// AggregateReport answers one grouped question about a record type: how many
+// records are in each group and what the metric over them is.
+//
+// A dashboard tile asked through the query endpoint would be a page of rows
+// the browser then adds up - and a PAGE of rows adds up to the wrong number,
+// quietly, which is worse than no tile at all.
+func (s *reportService) AggregateReport(
+	ctx context.Context,
+	req *models.ReportAggregateRequest,
+) ([]models.ReportAggregateRow, error) {
+	if s.platformRecords == nil || s.platformTypes == nil {
+		return nil, fmt.Errorf("%w: %q", ErrUnsupportedDataSource, req.DataSource)
+	}
+	recordType, err := s.platformTypes.GetByKey(ctx, req.DataSource)
+	if err != nil {
+		return nil, err
+	}
+	if recordType == nil {
+		// Aggregation is a record-type question. The twenty hand-written
+		// sources each have their own aggregate endpoints already.
+		return nil, fmt.Errorf("%w: %q", ErrUnsupportedDataSource, req.DataSource)
+	}
+
+	scope := cstmContext.PlatformReportScope(ctx)
+	if scope == nil {
+		return nil, repository.ErrPlatformReportUnscoped
+	}
+	narrowed := *scope
+	narrowed.RecordTypeID = []string{recordType.ID.String()}
+	narrowed.RecordID = nil
+
+	fields, err := PlatformEffectiveFieldsOf(ctx, s.platformTypes, recordType)
+	if err != nil {
+		return nil, err
+	}
+	columns := make(map[string]repository.PlatformReportColumn, len(fields))
+	byKey := make(map[string]models.PlatformFieldDef, len(fields))
+	for _, f := range fields {
+		kind := platformReportKindTypes[f.Kind]
+		if kind == "" {
+			kind = repository.PlatformReportText
+		}
+		columns[f.Key] = repository.PlatformReportColumn{Key: f.Key, Type: kind}
+		byKey[f.Key] = f
+	}
+
+	rows, err := s.platformRecords.ReportAggregate(ctx, repository.PlatformAggregateQuery{
+		Scope:       &narrowed,
+		Columns:     columns,
+		Filters:     req.Filters,
+		GroupBy:     req.GroupBy,
+		Metric:      req.Metric,
+		MetricField: req.MetricField,
+		Limit:       req.Limit,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return s.platformNameGroups(ctx, &narrowed, req.GroupBy, byKey, rows), nil
+}
+
+// platformNameGroups turns group keys that are ids into the names they stand
+// for. A pipeline board grouped by stage must say "Qualifying", not a UUID,
+// and the id is kept alongside so the caller can link back to the register.
+func (s *reportService) platformNameGroups(
+	ctx context.Context,
+	scope *models.PlatformRecordFilter,
+	groupBy string,
+	byKey map[string]models.PlatformFieldDef,
+	rows []repository.PlatformAggregateRow,
+) []models.ReportAggregateRow {
+	out := make([]models.ReportAggregateRow, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, models.ReportAggregateRow{Group: row.Group, Count: row.Count, Value: row.Value})
+	}
+	if groupBy == "" {
+		return out
+	}
+
+	// What the group key IS decides how it is read back: the record's own
+	// state/owner/body columns, or the kind of the field it names.
+	kind := ""
+	switch groupBy {
+	case "state_id":
+		kind = models.PlatformKindWorkflowState
+	case "assigned_user_id", "created_by_id":
+		kind = models.PlatformKindUser
+	case "owning_body_id":
+		kind = models.PlatformKindOrgUnit
+	case "parent_record_id":
+		kind = models.PlatformKindLink
+	default:
+		kind = byKey[groupBy].Kind
+	}
+
+	ids := make([]uuid.UUID, 0, len(rows))
+	for _, row := range rows {
+		if id, ok := platformReportUUID(row.Group); ok {
+			ids = append(ids, id)
+		}
+	}
+	if len(ids) == 0 {
+		return out
+	}
+
+	var names map[uuid.UUID]string
+	switch kind {
+	case models.PlatformKindWorkflowState:
+		names = platformFlatten(s.platformRecords.StateNames(ctx, ids))
+	case models.PlatformKindUser, models.PlatformKindUserDate:
+		resolved, err := s.platformRecords.UserNames(ctx, ids)
+		if err == nil {
+			names = resolved
+		}
+	case models.PlatformKindOrgUnit:
+		names = platformFlatten(s.platformRecords.BodyNames(ctx, ids))
+	case models.PlatformKindLink:
+		names = platformFlatten(s.platformRecords.SubjectsByID(ctx, scope, ids))
+	default:
+		return out
+	}
+
+	for i := range out {
+		id, ok := platformReportUUID(out[i].Group)
+		if !ok {
+			continue
+		}
+		out[i].GroupID = out[i].Group
+		if name, found := names[id]; found && name != "" {
+			out[i].Group = name
+		} else {
+			out[i].Group = platformReportUnresolved
+		}
+	}
+	return out
+}
+
+// platformFlatten keeps the first of each bilingual pair and drops the error:
+// a group whose name could not be read is shown as unresolved, which is a
+// better dashboard than no dashboard.
+func platformFlatten(pairs map[uuid.UUID][2]string, err error) map[uuid.UUID]string {
+	if err != nil {
+		log.Printf("report aggregate: resolving group names failed: %v", err)
+		return nil
+	}
+	out := make(map[uuid.UUID]string, len(pairs))
+	for id, pair := range pairs {
+		out[id] = pair[0]
+	}
+	return out
+}

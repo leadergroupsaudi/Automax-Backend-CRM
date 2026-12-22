@@ -281,3 +281,44 @@ func (f *catalogueTypeRepo) Ancestors(context.Context, *models.PlatformRecordTyp
 func (f *catalogueTypeRepo) FieldDefs(context.Context, []uuid.UUID) ([]models.PlatformFieldDef, error) {
 	return nil, nil
 }
+
+// A pipeline board grouped by stage must say "Qualifying", not a UUID - and
+// it keeps the id so a tile can link back to the records behind it.
+func TestAggregateGroupsAreNamed(t *testing.T) {
+	stage, missing := uuid.New(), uuid.New()
+	repo := &reportNameRepo{
+		states: map[uuid.UUID][2]string{stage: {"Qualifying", "تأهيل"}},
+		users:  map[uuid.UUID]string{}, bodies: map[uuid.UUID][2]string{},
+		subjects: map[uuid.UUID][2]string{},
+	}
+	s := &reportService{platformRecords: repo}
+	total := 1412500.0
+
+	got := s.platformNameGroups(context.Background(), &models.PlatformRecordFilter{}, "state_id", nil,
+		[]repository.PlatformAggregateRow{
+			{Group: stage.String(), Count: 2, Value: &total},
+			{Group: missing.String(), Count: 1},
+		})
+
+	if got[0].Group != "Qualifying" || got[0].GroupID != stage.String() {
+		t.Errorf("group is %q (id %q), want the stage's name and its id", got[0].Group, got[0].GroupID)
+	}
+	if got[0].Value == nil || *got[0].Value != total {
+		t.Errorf("the metric did not survive naming: %v", got[0].Value)
+	}
+	// A stage the caller cannot read is a placeholder, not a bare UUID.
+	if got[1].Group != platformReportUnresolved {
+		t.Errorf("an unreadable group is %q, want a placeholder", got[1].Group)
+	}
+}
+
+// A group key that is not an id is already its own label: a dropdown's stored
+// code is what the record holds, and naming would have nothing to look up.
+func TestAggregateGroupsThatAreNotIdsAreLeftAlone(t *testing.T) {
+	s := &reportService{platformRecords: &reportNameRepo{}}
+	got := s.platformNameGroups(context.Background(), &models.PlatformRecordFilter{}, "lead_source", nil,
+		[]repository.PlatformAggregateRow{{Group: "website", Count: 3}})
+	if got[0].Group != "website" || got[0].GroupID != "" {
+		t.Errorf("group is %q (id %q), want it untouched", got[0].Group, got[0].GroupID)
+	}
+}
