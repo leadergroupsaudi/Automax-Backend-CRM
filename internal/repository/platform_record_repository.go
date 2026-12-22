@@ -81,6 +81,10 @@ type PlatformRecordRepository interface {
 	List(ctx context.Context, filter *models.PlatformRecordFilter) ([]models.PlatformRecord, int64, error)
 	CreateLink(ctx context.Context, link *models.PlatformRecordLink) error
 	LinksFrom(ctx context.Context, recordID uuid.UUID) ([]models.PlatformRecordLink, error)
+	// DeleteLink removes one link row. Links carry no deleted_at, so this is
+	// a hard delete — a link that was re-pointed leaves no tombstone, and the
+	// record's own history row is what says the field changed.
+	DeleteLink(ctx context.Context, id uuid.UUID) error
 	CreateHistory(ctx context.Context, entry *models.PlatformRecordHistory) error
 	// History is one record's audit trail, NEWEST FIRST, paged, with each
 	// row's three ids resolved to the display names they stand for
@@ -311,6 +315,15 @@ func (r *platformRecordRepository) RecordsOfType(ctx context.Context, recordType
 func (r *platformRecordRepository) CreateLink(ctx context.Context, link *models.PlatformRecordLink) error {
 	if err := r.db.WithContext(ctx).Create(link).Error; err != nil {
 		return fmt.Errorf("create eo record link %q: %w", link.LinkTypeKey, err)
+	}
+	return nil
+}
+
+func (r *platformRecordRepository) DeleteLink(ctx context.Context, id uuid.UUID) error {
+	if err := r.db.WithContext(ctx).
+		Where("id = ?", id).
+		Delete(&models.PlatformRecordLink{}).Error; err != nil {
+		return fmt.Errorf("delete eo record link %s: %w", id, err)
 	}
 	return nil
 }

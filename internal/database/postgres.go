@@ -1356,6 +1356,8 @@ func Seed(db *gorm.DB, cfg *config.Config) error {
 	// admin role, and a transition with no roles is unrestricted.
 	seedCRMWhenEnabled(db, cfg.CRM.Enabled, cfg.PlatformEngine.Enabled)
 	crmRemoveSmokeTypesWhenEnabled(db, cfg.CRM.Enabled, cfg.PlatformEngine.Enabled)
+	crmRepairFieldConfigWhenEnabled(db, cfg.CRM.Enabled, cfg.PlatformEngine.Enabled)
+	crmSeedPermissionsWhenEnabled(db, cfg.CRM.Enabled, cfg.PlatformEngine.Enabled)
 	crmBrandDefaultSettingsWhenEnabled(db, cfg.CRM.Enabled)
 	seedPlatformDirDrfWhenEnabled(db, eoPilot)
 

@@ -975,7 +975,9 @@ func (s *platformRecordService) create(ctx context.Context, req *models.Platform
 	if err != nil {
 		return nil, fmt.Errorf("create eo record: %w", err)
 	}
-	fieldLinks, err := platformFieldLinks(ctx, s.records, s.types, fields, rec, true, actor)
+	// A new record has no links yet, so nothing can be re-pointed: the
+	// removal list is empty by construction and is not carried further.
+	fieldLinks, _, err := platformFieldLinks(ctx, s.records, s.types, fields, rec, true, actor)
 	if err != nil {
 		return nil, err
 	}
@@ -1322,7 +1324,7 @@ func (s *platformRecordService) update(ctx context.Context, id uuid.UUID, req *m
 		if err := platformValidationError(guardErrs); err != nil {
 			return err
 		}
-		fieldLinks, err := platformFieldLinks(ctx, r, rt, fields, fresh, false, actor)
+		fieldLinks, staleLinks, err := platformFieldLinks(ctx, r, rt, fields, fresh, false, actor)
 		if err != nil {
 			return err
 		}
@@ -1345,6 +1347,14 @@ func (s *platformRecordService) update(ctx context.Context, id uuid.UUID, req *m
 			return err
 		}
 		updated = fresh
+		// Removals first: a re-pointed one-to-one link would otherwise
+		// collide with the row it replaces. Both run on the TRANSACTION's
+		// repository, so a later failure takes the link change with it.
+		for _, id := range staleLinks {
+			if err := r.DeleteLink(ctx, id); err != nil {
+				return err
+			}
+		}
 		for _, l := range fieldLinks {
 			if err := r.CreateLink(ctx, l); err != nil {
 				return err

@@ -1,6 +1,7 @@
 package database
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -239,6 +240,331 @@ func crmRemoveSmokeTypesWhenEnabled(db *gorm.DB, crmEnabled, engineEnabled bool)
 	}
 }
 
+// crmRepairFieldConfigWhenEnabled rewrites field configuration that an earlier
+// seed wrote with a key nothing reads, on every boot of a CRM deployment.
+//
+// WHY IT CANNOT LIVE IN THE SEED. seedCRM runs once and writes a seed-step
+// marker; a deployment seeded before the fix never re-enters it, so a
+// correction made inside the seed reaches new databases only. The two keys
+// this repairs are both of that kind — the rows exist, they parse, they
+// validate, and they resolve to nothing — so there is no error anywhere to
+// drive an operator to re-seed.
+//
+// It is deliberately narrow: it rewrites a config only when the right key is
+// absent AND the wrong one is present, and only on fields of CRM record
+// types. An administrator who set lookup_category_code by hand keeps it.
+func crmRepairFieldConfigWhenEnabled(db *gorm.DB, crmEnabled, engineEnabled bool) {
+	if !crmEnabled || !engineEnabled {
+		return
+	}
+	n, err := crmRepairFieldConfig(db)
+	if err != nil {
+		log.Printf("Warning: could not repair CRM field configuration: %v", err)
+		return
+	}
+	if n > 0 {
+		log.Printf("CRM: repaired the option source of %d dropdown field(s) (config.code -> config.lookup_category_code)", n)
+	}
+	created, wired, err := crmConvergeFieldLinkTypes(db)
+	if err != nil {
+		log.Printf("Warning: could not converge the CRM field link types: %v", err)
+		return
+	}
+	if created > 0 || wired > 0 {
+		log.Printf("CRM: %d field link type(s) created, %d link field(s) bound to one", created, wired)
+	}
+}
+
+// crmConvergeFieldLinkTypes creates the link type behind each single-link
+// field and points the field at it, for a deployment seeded before either
+// existed. It returns how many link types it created and how many field
+// configurations it rewrote.
+//
+// A link FIELD without a link type stores a record id in the values bag and
+// nothing else: the picker works, the value displays, and platform_record_links
+// stays empty — so none of the relationship reads built on it (a timeline, a
+// related-records tab, a link-scoped formula) can see anything. Like the
+// option-source repair, nothing errors; the feature is simply absent.
+func crmConvergeFieldLinkTypes(db *gorm.DB) (int, int, error) {
+	created, wired := 0, 0
+	for _, fl := range crmFieldLinkTypes() {
+		var src, tgt models.PlatformRecordType
+		if err := db.Where("key = ?", fl.sourceTypeKey).First(&src).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				continue // the CRM seed has not run on this database
+			}
+			return created, wired, fmt.Errorf("find record type %q: %w", fl.sourceTypeKey, err)
+		}
+		if err := db.Where("key = ?", fl.targetTypeKey).First(&tgt).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				continue
+			}
+			return created, wired, fmt.Errorf("find record type %q: %w", fl.targetTypeKey, err)
+		}
+
+		var n int64
+		if err := db.Model(&models.PlatformLinkType{}).Where("key = ?", fl.key).Count(&n).Error; err != nil {
+			return created, wired, fmt.Errorf("check link type %q: %w", fl.key, err)
+		}
+		if n == 0 {
+			lt := models.PlatformLinkType{
+				ID: uuid.New(), Key: fl.key, Label: fl.label, LabelAr: fl.labelAr,
+				SourceTypeIDs: datatypes.JSON(fmt.Sprintf("[%q]", src.ID.String())),
+				TargetTypeIDs: datatypes.JSON(fmt.Sprintf("[%q]", tgt.ID.String())),
+				Cardinality:   models.PlatformCardinalityOne,
+			}
+			if err := db.Create(&lt).Error; err != nil {
+				return created, wired, fmt.Errorf("create link type %q: %w", fl.key, err)
+			}
+			created++
+		}
+
+		// The field is rewritten only when it names no link type at all. A
+		// field an administrator pointed somewhere else is theirs.
+		var def models.PlatformFieldDef
+		err := db.Where("record_type_id = ? AND key = ?", src.ID, crmFieldKeyOfLinkType(fl)).First(&def).Error
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			continue
+		}
+		if err != nil {
+			return created, wired, fmt.Errorf("find field %q on %q: %w", crmFieldKeyOfLinkType(fl), fl.sourceTypeKey, err)
+		}
+		var cfg map[string]any
+		if json.Unmarshal(def.Config, &cfg) != nil {
+			continue
+		}
+		if cfg == nil {
+			cfg = map[string]any{}
+		}
+		if key, ok := cfg["link_type_key"].(string); ok && strings.TrimSpace(key) != "" {
+			continue
+		}
+		cfg["link_type_key"] = fl.key
+		cfg["relink"] = true
+		out, err := json.Marshal(cfg)
+		if err != nil {
+			return created, wired, fmt.Errorf("re-encode the config of field %q: %w", def.Key, err)
+		}
+		if err := db.Model(&models.PlatformFieldDef{}).Where("id = ?", def.ID).
+			Update("config", datatypes.JSON(out)).Error; err != nil {
+			return created, wired, fmt.Errorf("rewrite the config of field %q: %w", def.Key, err)
+		}
+		wired++
+	}
+	return created, wired, nil
+}
+
+// crmFieldKeyOfLinkType reads the field key back out of a generated link type
+// key. The two are built together by crmFieldLinkTypeKey, so this is its
+// inverse rather than a second convention.
+func crmFieldKeyOfLinkType(fl crmFieldLinkTypeSpec) string {
+	return strings.TrimPrefix(fl.key, "crm_f_"+strings.TrimPrefix(fl.sourceTypeKey, "crm_")+"_")
+}
+
+// crmRepairFieldConfig is the body of the repair, separated so a test can run
+// it against a database it built itself. It returns the number of rows changed.
+func crmRepairFieldConfig(db *gorm.DB) (int, error) {
+	var fields []models.PlatformFieldDef
+	err := db.
+		Joins("JOIN platform_record_types t ON t.id = platform_field_defs.record_type_id").
+		Where("t.key LIKE ?", `crm\_%`).
+		Where(`platform_field_defs.config::jsonb ->> 'option_source' = ?`, "lookup_category").
+		Where(`platform_field_defs.config::jsonb ->> 'lookup_category_code' IS NULL`).
+		Where(`platform_field_defs.config::jsonb ->> 'code' IS NOT NULL`).
+		Find(&fields).Error
+	if err != nil {
+		return 0, fmt.Errorf("find CRM dropdowns with an unreadable option source: %w", err)
+	}
+	changed := 0
+	for _, f := range fields {
+		var cfg map[string]any
+		if err := json.Unmarshal(f.Config, &cfg); err != nil {
+			// A config that does not parse is not this repair's to rewrite.
+			continue
+		}
+		code, ok := cfg["code"].(string)
+		if !ok || strings.TrimSpace(code) == "" {
+			continue
+		}
+		delete(cfg, "code")
+		cfg["lookup_category_code"] = code
+		out, err := json.Marshal(cfg)
+		if err != nil {
+			return changed, fmt.Errorf("re-encode the config of field %q: %w", f.Key, err)
+		}
+		if err := db.Model(&models.PlatformFieldDef{}).Where("id = ?", f.ID).
+			Update("config", datatypes.JSON(out)).Error; err != nil {
+			return changed, fmt.Errorf("rewrite the config of field %q: %w", f.Key, err)
+		}
+		changed++
+	}
+	return changed, nil
+}
+
+// ── Permissions ─────────────────────────────────────────────────────────────
+
+// The module-level codes a CRM role needs before any per-type code matters.
+// platform:view is the gate on every register route; without it a salesperson
+// cannot reach the screen the per-type codes would then filter.
+var crmSalesModuleCodes = []string{
+	"platform:view", "platform:create", "platform:update", "platform:transition",
+	"reports:view",
+}
+
+// A sales manager additionally sees across organisational units — a pipeline
+// is a team's, not a person's — and may save a report for the team to re-run.
+var crmSalesManagerModuleCodes = []string{
+	"platform:records:view_all_bodies", "reports:create", "reports:update",
+}
+
+// crmSeedPermissionsWhenEnabled creates the per-type permission codes of the
+// CRM record types and grants them, on every boot of a CRM deployment.
+//
+// WHY IT EXISTS AT ALL. §7.11 restricts the register to the types whose
+// platform:<type_key>:view code the caller holds, and the clause FAILS CLOSED:
+// a type with no live code is invisible to everyone but a super admin, with no
+// error anywhere — an empty register reads as "no records yet". The codes are
+// created by platformSeedTypePermissions, which belongs to the EO pilot seed,
+// and a CRM deployment deliberately does not run that seed (see the eoPilot
+// gate in postgres.go). The eleven CRM types therefore had NO per-type codes
+// at all, and the two CRM roles held no permissions of any kind.
+//
+// WHY IT RUNS EVERY BOOT rather than inside seedCRM: a deployment seeded
+// before this existed never re-enters the once-only seed, and the state it
+// leaves behind is silent. It is written to converge — it creates only codes
+// that are absent and grants only codes a role does not already hold — so a
+// second boot is a no-op and an administrator's own grants are never revoked.
+func crmSeedPermissionsWhenEnabled(db *gorm.DB, crmEnabled, engineEnabled bool) {
+	if !crmEnabled || !engineEnabled {
+		return
+	}
+	created, granted, err := crmSeedPermissions(db)
+	if err != nil {
+		log.Printf("Warning: could not seed the CRM permission codes: %v", err)
+		return
+	}
+	if created > 0 || granted > 0 {
+		log.Printf("CRM: %d per-type permission code(s) created, %d grant(s) added to the CRM roles", created, granted)
+	}
+}
+
+// crmSeedPermissions is the body, separated so a test can run it against a
+// database it built itself. It returns how many codes it created and how many
+// role grants it added.
+func crmSeedPermissions(db *gorm.DB) (int, int, error) {
+	var types []models.PlatformRecordType
+	if err := db.Where("is_abstract = ? AND key LIKE ?", false, `crm\_%`).Order("key").Find(&types).Error; err != nil {
+		return 0, 0, fmt.Errorf("list the concrete CRM record types: %w", err)
+	}
+	if len(types) == 0 {
+		return 0, 0, nil
+	}
+
+	created := 0
+	perTypeCodes := make([]string, 0, len(types)*len(models.PlatformTypePermissionActions))
+	for _, t := range types {
+		// Built by the SAME constructor the type designer writes through, so
+		// a CRM type carries exactly the codes the gate asks for. Only the
+		// human-facing wording is CRM's own: the shared builder says
+		// "executive-office records", which is not what an administrator of a
+		// CRM deployment is looking at.
+		for _, perm := range models.PlatformTypePermissionsFor(t) {
+			perm.Name = crmPermissionName(perm.Action)
+			perm.Description = crmPermissionDescription(perm.Description, t)
+			// UNSCOPED, as platformSeedTypePermissions is and for its reason:
+			// permissions.code is uniquely indexed with no deleted_at
+			// predicate, so a soft-deleted row still occupies its code and a
+			// scoped read would report it absent, then fail to create it.
+			var stored models.Permission
+			err := db.Unscoped().Where("code = ?", perm.Code).First(&stored).Error
+			switch {
+			case errors.Is(err, gorm.ErrRecordNotFound):
+				if err := db.Create(&perm).Error; err != nil {
+					return created, 0, fmt.Errorf("create permission %q: %w", perm.Code, err)
+				}
+				created++
+			case err != nil:
+				return created, 0, fmt.Errorf("check permission %q: %w", perm.Code, err)
+			}
+			perTypeCodes = append(perTypeCodes, perm.Code)
+		}
+	}
+
+	grants := map[string][]string{
+		// admin holds every per-type code for the same reason spec §7.11 gives
+		// it to the EO types: somebody must be able to see a register the day
+		// it is configured.
+		"admin":                 perTypeCodes,
+		crmSalesRoleCode:        append(append([]string{}, perTypeCodes...), crmSalesModuleCodes...),
+		crmSalesManagerRoleCode: append(append(append([]string{}, perTypeCodes...), crmSalesModuleCodes...), crmSalesManagerModuleCodes...),
+	}
+	granted := 0
+	for _, roleCode := range []string{"admin", crmSalesRoleCode, crmSalesManagerRoleCode} {
+		n, err := crmGrantCodes(db, roleCode, grants[roleCode])
+		if err != nil {
+			return created, granted, err
+		}
+		granted += n
+	}
+	return created, granted, nil
+}
+
+// crmGrantCodes gives a role every permission in codes that it does not
+// already hold. A code with no live permission row is skipped, not created:
+// the module-level codes belong to their own modules, and a deployment whose
+// administrator deleted one has made a decision this seed does not reverse.
+func crmGrantCodes(db *gorm.DB, roleCode string, codes []string) (int, error) {
+	var role models.Role
+	if err := db.Preload("Permissions").Where("code = ?", roleCode).First(&role).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			// crm_sales and crm_sales_manager are created by crmSeedRoles
+			// inside the once-only seed; "admin" by the core seed. A missing
+			// role means this ran before them, which is a boot-order fault
+			// worth saying out loud rather than a state to repair here.
+			log.Printf("Warning: role %q was not found, so the CRM permission codes were not granted to it", roleCode)
+			return 0, nil
+		}
+		return 0, fmt.Errorf("find role %q: %w", roleCode, err)
+	}
+	held := make(map[string]bool, len(role.Permissions))
+	for _, p := range role.Permissions {
+		held[p.Code] = true
+	}
+	want := make([]string, 0, len(codes))
+	for _, c := range codes {
+		if !held[c] {
+			want = append(want, c)
+		}
+	}
+	if len(want) == 0 {
+		return 0, nil
+	}
+	var perms []models.Permission
+	// Scoped: a deleted permission is not one to hand anybody.
+	if err := db.Where("code IN ?", want).Find(&perms).Error; err != nil {
+		return 0, fmt.Errorf("read the permissions to grant to %q: %w", roleCode, err)
+	}
+	if len(perms) == 0 {
+		return 0, nil
+	}
+	if err := db.Model(&role).Association("Permissions").Append(perms); err != nil {
+		return 0, fmt.Errorf("grant permissions to role %q: %w", roleCode, err)
+	}
+	return len(perms), nil
+}
+
+// crmPermissionName and crmPermissionDescription restate the shared per-type
+// permission wording for a CRM deployment. The CODE is the shared one — it is
+// what the gate reads — and only what an administrator reads changes.
+func crmPermissionName(action string) string {
+	return "CRM " + action
+}
+
+func crmPermissionDescription(shared string, t models.PlatformRecordType) string {
+	verb := strings.SplitN(shared, " ", 2)[0]
+	return fmt.Sprintf("%s CRM records of type %s (%s). %s", verb, t.Name, t.Key, models.PlatformTypePermissionEnforcedEN)
+}
+
 // ── Lists ───────────────────────────────────────────────────────────────────
 
 // crmSeedLookups creates the lookup categories the matrix's "… list" dropdowns
@@ -429,10 +755,23 @@ func crmLinkTo(typeKey string) string {
 	return fmt.Sprintf(`{"target_type_key":%q}`, typeKey)
 }
 
+// crmLinkVia points a link field at a relationship crmSeedLinkTypes declares,
+// for a link that has no single target record type.
+func crmLinkVia(linkTypeKey string) string {
+	return fmt.Sprintf(`{"link_type_key":%q}`, linkTypeKey)
+}
+
 // crmFromList points a dropdown at a lookup category instead of a fixed list.
 // The engine refuses a field that declares both, so this never sets options.
+//
+// The category is named by `lookup_category_code`, NOT by `code`. That is the
+// spelling the resolver reads (frontend src/hooks/useLookupValues.ts) and the
+// one the EO pilot seed already writes; nothing in Go reads either key, so a
+// seed that wrote `code` produced a dropdown that parsed, validated, stored
+// and rendered with ZERO options — the failure is invisible from this side
+// entirely. crmRepairFieldConfig rewrites the rows a wrong-spelled seed left.
 func crmFromList(code string) string {
-	return fmt.Sprintf(`{"option_source":"lookup_category","code":%q}`, code)
+	return fmt.Sprintf(`{"option_source":"lookup_category","lookup_category_code":%q}`, code)
 }
 
 // crmJSONOrEmpty is datatypes.JSON for a possibly-empty string. GORM writes a
@@ -731,7 +1070,10 @@ func crmTypeSpecs() []crmTypeSpec {
 				{key: "subject_en", label: "Subject", labelAr: "Subject", kind: text, required: req, arUntranslated: true, matrixKey: "subject"},
 				{key: "task_type", label: "Task Type", labelAr: "Task Type", kind: drop, required: never, config: crmDropdown([2]string{"follow_up", "Follow-up"}, [2]string{"to_do", "To-do"}, [2]string{"reminder", "Reminder"}, [2]string{"demo_preparation", "Demo preparation"}, [2]string{"other", "Other"}), help: "Default: Follow-up (not applied by the engine yet).", arUntranslated: true},
 				{key: "description", label: "Description", labelAr: "الوصف", kind: long, required: never},
-				{key: "related_record", label: "Related Record", labelAr: "Related Record", kind: link, required: req, arUntranslated: true},
+				// No target_type_key: a task hangs off a lead, an account, a
+				// contact or an opportunity, and crm_task_on is the link type
+				// that already says so.
+				{key: "related_record", label: "Related Record", labelAr: "Related Record", kind: link, required: req, config: crmLinkVia(crmTaskOnLinkKey), arUntranslated: true},
 				{key: "assigned_user_id", label: "Assigned To", labelAr: "Assigned To", kind: user, required: req, help: "Default: Creator (not applied by the engine yet).", arUntranslated: true, matrixKey: "assigned_to"},
 				{key: "priority", label: "Priority", labelAr: "الأولوية", kind: drop, required: never, config: crmDropdown([2]string{"high", "High"}, [2]string{"medium", "Medium"}, [2]string{"low", "Low"}), help: "Default: Medium (not applied by the engine yet).", matrixKey: "priority"},
 				{key: "start_date", label: "Start Date", labelAr: "تاريخ البداية", kind: date, required: never, help: "Default: Today (not applied by the engine yet)."},
@@ -872,6 +1214,17 @@ func crmSeedType(tx *gorm.DB, spec crmTypeSpec, baseID uuid.UUID) (*models.Platf
 		if cfg == "" {
 			cfg = `{}`
 		}
+		// A single-link field only produces a typed link row if its config
+		// names a LINK TYPE. crmLinkTo writes the target record type, which
+		// is what the record picker reads; the link type is added here, where
+		// the owning type is known, and crmFieldLinkTypes creates it from the
+		// same two keys — so the field and its link type cannot drift apart.
+		if f.kind == models.PlatformKindLink {
+			var err error
+			if cfg, err = crmWithFieldLinkType(cfg, spec.key, f.key); err != nil {
+				return nil, fmt.Errorf("field %q on %q: %w", f.key, spec.key, err)
+			}
+		}
 		prov := f.provenance
 		if prov == "" {
 			prov = models.PlatformProvenanceUser
@@ -900,6 +1253,109 @@ func crmSeedType(tx *gorm.DB, spec crmTypeSpec, baseID uuid.UUID) (*models.Platf
 }
 
 // ── Typed links ─────────────────────────────────────────────────────────────
+
+// The link types crmSeedLinkTypes declares by hand: relationships the engine
+// or a future flow writes, rather than ones a single form field sets. Only
+// crm_task_on is named by a field today (crm_task.related_record, which is
+// polymorphic), and it is a constant so the field and the link type cannot
+// disagree about its spelling.
+const crmTaskOnLinkKey = "crm_task_on"
+
+// crmFieldLinkTypeKey is the key of the link type that backs one link FIELD.
+//
+// One link type per field, never one shared by several: the engine finds a
+// field's existing link by (link type, from record), so two fields sharing a
+// key would each see the other's link as their own — the second would be
+// reported as "already saved and cannot be changed" and could never be set.
+func crmFieldLinkTypeKey(typeKey, fieldKey string) string {
+	return "crm_f_" + strings.TrimPrefix(typeKey, "crm_") + "_" + fieldKey
+}
+
+// crmWithFieldLinkType adds the link type key, and the opt-in that lets the
+// field be re-pointed, to a link field's configuration.
+//
+// `relink` is set for every CRM link field. The engine's default is that a
+// field-backed link is fixed once saved, which is right for "the earlier
+// decision this one follows" and wrong for every relationship in a CRM: a
+// deal moves to another account, a lead is reassigned to another campaign,
+// an account changes territory. A CRM that refused those would be unusable.
+func crmWithFieldLinkType(cfg, typeKey, fieldKey string) (string, error) {
+	var m map[string]any
+	if err := json.Unmarshal([]byte(cfg), &m); err != nil {
+		return "", fmt.Errorf("config does not parse: %w", err)
+	}
+	if m == nil {
+		m = map[string]any{}
+	}
+	// A field may name its own link type instead, which is how a POLYMORPHIC
+	// link is expressed: crm_task.related_record hangs a task off a lead, an
+	// account, a contact or an opportunity, so it has no single target type
+	// and reuses the relationship crmSeedLinkTypes already declares for it.
+	if named, ok := m["link_type_key"].(string); ok && strings.TrimSpace(named) != "" {
+		m["relink"] = true
+		out, err := json.Marshal(m)
+		if err != nil {
+			return "", fmt.Errorf("re-encode config: %w", err)
+		}
+		return string(out), nil
+	}
+	if _, ok := m["target_type_key"]; !ok {
+		return "", fmt.Errorf("a link field must name either a target_type_key or a link_type_key")
+	}
+	m["link_type_key"] = crmFieldLinkTypeKey(typeKey, fieldKey)
+	m["relink"] = true
+	out, err := json.Marshal(m)
+	if err != nil {
+		return "", fmt.Errorf("re-encode config: %w", err)
+	}
+	return string(out), nil
+}
+
+// crmFieldLinkTypeSpec is one generated link type: the relationship a single
+// link field stands for.
+type crmFieldLinkTypeSpec struct {
+	key, label, labelAr string
+	sourceTypeKey       string
+	targetTypeKey       string
+}
+
+// crmFieldLinkTypes derives one link type per single-link field, from the
+// field specs themselves. Nothing is hand-written here, so a field added to
+// the matrix tomorrow brings its link type with it.
+//
+// multi_link fields are deliberately excluded: the engine reads a link
+// field's value as ONE record id, so a multi-link field backed by a link type
+// would fail to save. They stay value-only until the engine can carry a list.
+func crmFieldLinkTypes() []crmFieldLinkTypeSpec {
+	var out []crmFieldLinkTypeSpec
+	for _, spec := range crmTypeSpecs() {
+		for _, f := range spec.fields {
+			if f.kind != models.PlatformKindLink {
+				continue
+			}
+			var cfg struct {
+				TargetTypeKey string `json:"target_type_key"`
+				LinkTypeKey   string `json:"link_type_key"`
+			}
+			if json.Unmarshal([]byte(f.config), &cfg) != nil {
+				continue
+			}
+			// A field that names an existing relationship needs no generated
+			// one, and must not create a second type for the same link.
+			if strings.TrimSpace(cfg.LinkTypeKey) != "" || cfg.TargetTypeKey == "" {
+				continue
+			}
+			out = append(out, crmFieldLinkTypeSpec{
+				key:           crmFieldLinkTypeKey(spec.key, f.key),
+				label:         f.label,
+				labelAr:       f.labelAr,
+				sourceTypeKey: spec.key,
+				targetTypeKey: cfg.TargetTypeKey,
+			})
+		}
+	}
+	return out
+}
 
 // crmSeedLinkTypes creates the relationships between the five types.
 //
@@ -954,7 +1410,7 @@ func crmSeedLinkTypes(tx *gorm.DB, ids map[string]uuid.UUID) error {
 			// An activity hangs off anything. These three are what make the
 			// timeline on an Account or an Opportunity possible without a
 			// table per relationship. FRD §17.
-			Key: "crm_task_on", Label: "Task on", LabelAr: "مهمة على",
+			Key: crmTaskOnLinkKey, Label: "Task on", LabelAr: "مهمة على",
 			SourceTypeIDs: j(crmTaskTypeKey),
 			TargetTypeIDs: j(crmLeadTypeKey, crmAccountTypeKey, crmContactTypeKey, crmOpportunityTypeKey),
 			Cardinality:   many,
@@ -983,6 +1439,18 @@ func crmSeedLinkTypes(tx *gorm.DB, ids map[string]uuid.UUID) error {
 			SourceTypeIDs: j(crmSalesTeamTypeKey), TargetTypeIDs: j(crmSalesTeamTypeKey),
 			Cardinality: many,
 		},
+	}
+	// One more per link FIELD. The ones above are relationships the engine
+	// writes for itself — lead conversion, the activity timeline, hierarchy —
+	// and are not backed by any field; these are the ones a user sets by
+	// picking a record in a form. Cardinality is one: a field holds one
+	// target, and the engine counts outgoing links of the type to enforce it.
+	for _, fl := range crmFieldLinkTypes() {
+		links = append(links, models.PlatformLinkType{
+			Key: fl.key, Label: fl.label, LabelAr: fl.labelAr,
+			SourceTypeIDs: j(fl.sourceTypeKey), TargetTypeIDs: j(fl.targetTypeKey),
+			Cardinality: models.PlatformCardinalityOne,
+		})
 	}
 	for i := range links {
 		links[i].ID = uuid.New()

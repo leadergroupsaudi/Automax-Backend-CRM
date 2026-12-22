@@ -62,7 +62,8 @@ func TestCRMFieldConfigIsValidJSON(t *testing.T) {
 			}
 			// A dropdown draws its choices from EXACTLY ONE place: a fixed
 			// list in config.options, or a lookup category named by
-			// config.option_source + config.code. Declaring both is the
+			// config.option_source + config.lookup_category_code. Declaring
+			// both is the
 			// engine's §7.3 conflict, which the form reports as a defect;
 			// declaring neither renders an empty picker that reads as
 			// "nothing to choose" rather than "this field is broken".
@@ -72,7 +73,7 @@ func TestCRMFieldConfigIsValidJSON(t *testing.T) {
 					Label string `json:"label"`
 				} `json:"options"`
 				OptionSource string `json:"option_source"`
-				Code         string `json:"code"`
+				Code         string `json:"lookup_category_code"`
 			}
 			if err := json.Unmarshal([]byte(f.config), &cfg); err != nil {
 				t.Errorf("type %q field %q: config does not parse: %s", spec.key, f.key, f.config)
@@ -113,7 +114,7 @@ func TestEveryOptionSourceIsSeeded(t *testing.T) {
 			}
 			var cfg struct {
 				OptionSource string `json:"option_source"`
-				Code         string `json:"code"`
+				Code         string `json:"lookup_category_code"`
 			}
 			if json.Unmarshal([]byte(f.config), &cfg) != nil || cfg.OptionSource == "" {
 				continue
@@ -427,4 +428,131 @@ func TestEveryCRMReferencePatternCanBeRendered(t *testing.T) {
 	if err := platformPatternRenders(crmBaseReferencePattern, ""); err != nil {
 		t.Errorf("CRM base: pattern %q cannot be rendered: %v", crmBaseReferencePattern, err)
 	}
+}
+
+// The option source must be named by the key the OPTION RESOLVER reads.
+//
+// This is the test the seed needed and did not have. Nothing in Go reads
+// either spelling: a dropdown configured with the wrong key parses, validates,
+// seeds and renders — with an empty list. The failure is only visible in the
+// browser, on a field nobody may be looking at. Pinning it here costs one
+// assertion; the alternative cost it already incurred was every lookup-backed
+// CRM dropdown shipping empty.
+//
+// The canonical spelling is `lookup_category_code`, which is what
+// src/hooks/useLookupValues.ts requires and what the EO pilot seed already
+// writes (seed_platform_pilot.go). Mutation: change crmFromList back to `code`.
+func TestLookupDropdownsUseTheKeyTheResolverReads(t *testing.T) {
+	sourced := 0
+	for _, spec := range crmTypeSpecs() {
+		for _, f := range spec.fields {
+			if f.config == "" {
+				continue
+			}
+			var cfg map[string]any
+			if json.Unmarshal([]byte(f.config), &cfg) != nil {
+				continue
+			}
+			if cfg["option_source"] != "lookup_category" {
+				continue
+			}
+			sourced++
+			code, _ := cfg["lookup_category_code"].(string)
+			if strings.TrimSpace(code) == "" {
+				t.Errorf("type %q field %q names a lookup source with no lookup_category_code; the resolver reads that key and nothing else, so the dropdown renders empty: %s",
+					spec.key, f.key, f.config)
+			}
+			if _, stale := cfg["code"]; stale {
+				t.Errorf("type %q field %q still carries the unread `code` key: %s", spec.key, f.key, f.config)
+			}
+		}
+	}
+	if sourced == 0 {
+		t.Fatal("no lookup-backed dropdown found; this test would pass vacuously")
+	}
+	t.Logf("%d lookup-backed dropdowns name their category with the key the resolver reads", sourced)
+}
+
+// Every single-link field must name a link type this seed creates, and that
+// link type must allow exactly the relationship the field describes.
+//
+// Without a link_type_key a link field writes a record id into the values bag
+// and no row into platform_record_links — the picker works, the value shows,
+// and every relationship read built on links sees nothing. Nothing errors, so
+// only a test catches it. Mutation: drop the link_type_key line from
+// crmWithFieldLinkType.
+func TestEveryLinkFieldIsBackedByALinkType(t *testing.T) {
+	// The generated link types, keyed as the seed will create them.
+	generated := map[string]crmFieldLinkTypeSpec{}
+	for _, fl := range crmFieldLinkTypes() {
+		if _, dup := generated[fl.key]; dup {
+			t.Errorf("two fields generate the same link type key %q; the engine finds a field's link by (link type, record), so they would collide", fl.key)
+		}
+		generated[fl.key] = fl
+	}
+	// A field may instead name a relationship the seed declares by hand.
+	// Only the polymorphic one does, and it is listed here so a new spelling
+	// has to be added deliberately rather than typed into a config string.
+	declared := map[string]bool{crmTaskOnLinkKey: true}
+
+	linkFields, polymorphic := 0, 0
+	for _, spec := range crmTypeSpecs() {
+		for _, f := range spec.fields {
+			if f.kind != models.PlatformKindLink {
+				continue
+			}
+			linkFields++
+			written, err := crmWithFieldLinkType(f.config, spec.key, f.key)
+			if err != nil {
+				t.Errorf("type %q field %q: %v", spec.key, f.key, err)
+				continue
+			}
+			var full map[string]any
+			if json.Unmarshal([]byte(written), &full) != nil {
+				t.Errorf("type %q field %q: written config does not parse: %s", spec.key, f.key, written)
+				continue
+			}
+			key, _ := full["link_type_key"].(string)
+			if strings.TrimSpace(key) == "" {
+				t.Errorf("type %q field %q names no link type; it would store an id and create no link", spec.key, f.key)
+				continue
+			}
+			// Every CRM relationship is re-pointable. A deal moves to another
+			// account; the engine's default would refuse that for ever.
+			if full["relink"] != true {
+				t.Errorf("type %q field %q is not re-pointable; the engine fixes a link once saved unless the field opts in", spec.key, f.key)
+			}
+
+			if declared[key] {
+				// Polymorphic: no single target type, so there is nothing to
+				// cross-check beyond the relationship existing.
+				polymorphic++
+				if _, hasTarget := full["target_type_key"]; hasTarget {
+					t.Errorf("type %q field %q names link type %q AND a target type; one of them is a lie", spec.key, f.key, key)
+				}
+				continue
+			}
+
+			fl, ok := generated[key]
+			if !ok {
+				t.Errorf("type %q field %q names link type %q, which neither crmFieldLinkTypes generates nor crmSeedLinkTypes declares", spec.key, f.key, key)
+				continue
+			}
+			if fl.sourceTypeKey != spec.key {
+				t.Errorf("link type %q is sourced from %q but backs a field on %q", key, fl.sourceTypeKey, spec.key)
+			}
+			target, _ := full["target_type_key"].(string)
+			if target == "" {
+				t.Errorf("type %q field %q names no target_type_key", spec.key, f.key)
+				continue
+			}
+			if fl.targetTypeKey != target {
+				t.Errorf("link type %q targets %q but field %q.%q picks %q", key, fl.targetTypeKey, spec.key, f.key, target)
+			}
+		}
+	}
+	if linkFields == 0 {
+		t.Fatal("no single-link field found; this test would pass vacuously")
+	}
+	t.Logf("%d link fields are backed by a re-pointable link type (%d of them polymorphic)", linkFields, polymorphic)
 }
