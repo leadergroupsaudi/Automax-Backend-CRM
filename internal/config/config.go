@@ -9,39 +9,40 @@ import (
 )
 
 type Config struct {
-	Env                         string // env: APP_ENV ("development" | "staging" | "production"). Default: "production".
-	APIDocsEnabled              bool
-	Server                      ServerConfig
-	Database                    DatabaseConfig
-	Redis                       RedisConfig
-	NATS                        NATSConfig
-	Registry                    RegistryConfig
-	Zetron                      ZetronConfig
-	MinIO                       MinIOConfig
-	JWT                         JWTConfig
-	LDAP                        LDAPConfig
-	ADBaseer                    ADBaseerConfig
-	Nafath                      NafathConfig
-	LoginRateLimit              LoginRateLimitConfig
-	FrontendURL                 string // env: FRONTEND_URL — base URL of the frontend app, used in notification links
-	SSOPrivateKey               string // env: SSO_RSA_PRIVATE_KEY (PEM, optional — auto-gen if empty)
-	SSOIssuerURL                string // env: SSO_ISSUER_URL (e.g. https://automax.example.com — embedded in iss claim)
-	SSOFrontendURL              string // env: SSO_FRONTEND_URL (e.g. https://automax.example.com — where /sso-complete lives)
-	NafathAPIBaseURL            string // env: NAFATH_API_BASE_URL (e.g. https://nafath.amanathail.gov.sa)
-	CountryCode                 string // env: COUNTRY_CODE (e.g. +966, +91)
-	Escalation                  EscalationConfig
-	ReadyToClose                ReadyToCloseConfig
-	SmsFeedback                 SmsFeedbackConfig
-	Documenta                   DocumentaConfig
-	KpiDocumenta                DocumentaConfig
+	Env              string // env: APP_ENV ("development" | "staging" | "production"). Default: "production".
+	APIDocsEnabled   bool
+	Server           ServerConfig
+	Database         DatabaseConfig
+	Redis            RedisConfig
+	NATS             NATSConfig
+	Registry         RegistryConfig
+	Zetron           ZetronConfig
+	MinIO            MinIOConfig
+	JWT              JWTConfig
+	LDAP             LDAPConfig
+	ADBaseer         ADBaseerConfig
+	Nafath           NafathConfig
+	LoginRateLimit   LoginRateLimitConfig
+	FrontendURL      string // env: FRONTEND_URL — base URL of the frontend app, used in notification links
+	SSOPrivateKey    string // env: SSO_RSA_PRIVATE_KEY (PEM, optional — auto-gen if empty)
+	SSOIssuerURL     string // env: SSO_ISSUER_URL (e.g. https://automax.example.com — embedded in iss claim)
+	SSOFrontendURL   string // env: SSO_FRONTEND_URL (e.g. https://automax.example.com — where /sso-complete lives)
+	NafathAPIBaseURL string // env: NAFATH_API_BASE_URL (e.g. https://nafath.amanathail.gov.sa)
+	CountryCode      string // env: COUNTRY_CODE (e.g. +966, +91)
+	Escalation       EscalationConfig
+	ReadyToClose     ReadyToCloseConfig
+	SmsFeedback      SmsFeedbackConfig
+	Documenta        DocumentaConfig
+	KpiDocumenta     DocumentaConfig
 	// PlatformDocumenta is the third, separate Documenta client: Platform record folders.
-	PlatformDocumenta DocumentaConfig
+	PlatformDocumenta           DocumentaConfig
 	AIQuality                   AIQualityConfig
 	Nasaq                       NasaqConfig
 	AutoAssign                  AutoAssignConfig
 	IncidentDraft               IncidentDraftConfig
 	GoalManagement              GoalManagementConfig
-	PlatformEngine                  PlatformEngineConfig
+	CRM                         CRMConfig
+	PlatformEngine              PlatformEngineConfig
 	License                     LicenseConfig
 	Integration                 IntegrationConfig
 	FinalCloseWhatsAppFeedback  FinalCloseWhatsAppFeedbackConfig
@@ -237,6 +238,20 @@ type IncidentDraftConfig struct {
 
 type GoalManagementConfig struct {
 	Enabled bool // env: GOAL_MANAGEMENT
+}
+
+// CRMConfig gates the CRM pilot SEED: the Lead, Account, Contact, Deal and
+// Task record types and their workflows, which are configuration on the
+// record engine rather than code. It is SEPARATE from PlatformEngineConfig on
+// purpose. The engine can be bought and configured by hand through the type
+// designer without the CRM's opinion about what a sales object looks like, and
+// a deployment that wants the engine for something else should not be handed
+// five sales types it never asked for.
+//
+// CRM_SEED without PLATFORM_ENGINE is a no-op with a logged warning: the CRM
+// types are record types, so there is nothing to put them in.
+type CRMConfig struct {
+	Enabled bool // env: CRM_SEED
 }
 
 // PlatformEngineConfig gates the Executive Office record platform's SEED. The
@@ -534,7 +549,7 @@ type LoginRateLimitConfig struct {
 func Load() *Config {
 	platformTimerSeconds, platformTimerUnparsed := platformTimerIntervalFromEnv()
 	return &Config{
-		Env: getEnv("APP_ENV", "production"),
+		Env:            getEnv("APP_ENV", "production"),
 		APIDocsEnabled: getEnvAsBool("API_DOCS_ENABLED", getEnv("APP_ENV", "production") != "production"),
 		Server: ServerConfig{
 			Port:         getEnv("SERVER_PORT", "8080"),
@@ -724,6 +739,9 @@ func Load() *Config {
 		},
 		GoalManagement: GoalManagementConfig{
 			Enabled: getEnvAsBool("GOAL_MANAGEMENT", false),
+		},
+		CRM: CRMConfig{
+			Enabled: getEnvAsBool("CRM_SEED", false),
 		},
 		PlatformEngine: PlatformEngineConfig{
 			Enabled:               getEnvAsBool("PLATFORM_ENGINE", false),

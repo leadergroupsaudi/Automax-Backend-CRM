@@ -15,7 +15,7 @@ import (
 )
 
 // PlatformEscalationCapabilityKey is the capability_key of an SLA escalation timer.
-const PlatformEscalationCapabilityKey = "eo.escalation"
+const PlatformEscalationCapabilityKey = "platform.escalation"
 
 // platformSLANow is the clock an SLA starts on. A test seam.
 var platformSLANow = time.Now

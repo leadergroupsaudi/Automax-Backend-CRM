@@ -1,0 +1,235 @@
+package database
+
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+
+	"github.com/automax/backend/internal/models"
+)
+
+// These tests read the CRM seed's SPECS, not a database. Everything they check
+// is a mistake that compiles: a gate naming a field the type does not have, a
+// capability config in the wrong shape, a transition leaving a state nobody
+// declared. Each of those seeds cleanly and fails later at runtime, on the
+// first user who tries the move.
+
+func crmAllFieldKeys(t *testing.T, spec crmTypeSpec) map[string]bool {
+	t.Helper()
+	keys := map[string]bool{}
+	// Inherited fields are as real as the type's own: a gate may name one.
+	for _, f := range crmBaseFieldDefs(models.PlatformRecordType{}.ID) {
+		keys[f.Key] = true
+	}
+	for _, f := range spec.fields {
+		keys[f.key] = true
+	}
+	return keys
+}
+
+func TestCRMTypeKeysAndPrefixesAreUnique(t *testing.T) {
+	seenKey, seenPrefix := map[string]bool{}, map[string]bool{}
+	for _, spec := range crmTypeSpecs() {
+		if seenKey[spec.key] {
+			t.Errorf("record type key %q is declared twice", spec.key)
+		}
+		seenKey[spec.key] = true
+		if seenPrefix[spec.prefix] {
+			t.Errorf("reference prefix %q is used by two types", spec.prefix)
+		}
+		seenPrefix[spec.prefix] = true
+		if spec.prefix == "" || spec.pattern == "" {
+			t.Errorf("type %q must have both a reference prefix and a pattern; a type cannot be numbered without one", spec.key)
+		}
+		if !strings.HasPrefix(spec.pattern, spec.prefix) {
+			t.Errorf("type %q: pattern %q does not start with its prefix %q", spec.key, spec.pattern, spec.prefix)
+		}
+	}
+}
+
+func TestCRMFieldConfigIsValidJSON(t *testing.T) {
+	for _, spec := range crmTypeSpecs() {
+		for _, f := range spec.fields {
+			if f.config == "" {
+				continue
+			}
+			if !json.Valid([]byte(f.config)) {
+				t.Errorf("type %q field %q: config is not JSON: %s", spec.key, f.key, f.config)
+				continue
+			}
+			if f.kind != models.PlatformKindDropdown {
+				continue
+			}
+			var cfg struct {
+				Options []struct {
+					Value string `json:"value"`
+					Label string `json:"label"`
+				} `json:"options"`
+			}
+			if err := json.Unmarshal([]byte(f.config), &cfg); err != nil || len(cfg.Options) == 0 {
+				t.Errorf("type %q field %q is a dropdown with no usable options: %s", spec.key, f.key, f.config)
+			}
+			for _, o := range cfg.Options {
+				if o.Value == "" || o.Label == "" {
+					t.Errorf("type %q field %q has an option with a blank value or label", spec.key, f.key)
+				}
+			}
+		}
+	}
+}
+
+// The capabilities column is a list of {key, config} objects, NOT a list of
+// names. A bare list of names is valid JSON, seeds without complaint and is
+// then refused by the capability registry at runtime.
+func TestCRMCapabilitiesUseTheKeyConfigShape(t *testing.T) {
+	for _, spec := range crmTypeSpecs() {
+		if spec.capabilities == "" {
+			continue
+		}
+		var entries []struct {
+			Key    string          `json:"key"`
+			Config json.RawMessage `json:"config"`
+		}
+		if err := json.Unmarshal([]byte(spec.capabilities), &entries); err != nil {
+			t.Errorf("type %q: capabilities are not a [{key,config}] list: %v", spec.key, err)
+			continue
+		}
+		if len(entries) == 0 {
+			t.Errorf("type %q declares an empty capability list; leave the field unset instead", spec.key)
+		}
+		for _, e := range entries {
+			if e.Key == "" {
+				t.Errorf("type %q enables a capability with no key", spec.key)
+			}
+			if len(e.Config) == 0 || !json.Valid(e.Config) {
+				t.Errorf("type %q capability %q has no valid config", spec.key, e.Key)
+			}
+		}
+	}
+}
+
+func TestCRMWorkflowsReferenceDeclaredStatesAndTypes(t *testing.T) {
+	types := map[string]crmTypeSpec{}
+	for _, spec := range crmTypeSpecs() {
+		types[spec.key] = spec
+	}
+	for _, wf := range crmWorkflowSpecs() {
+		spec, ok := types[wf.typeKey]
+		if !ok {
+			t.Errorf("workflow %q is bound to record type %q, which is not seeded", wf.code, wf.typeKey)
+			continue
+		}
+		states := map[string]bool{}
+		initials := 0
+		for _, st := range wf.states {
+			if states[st.code] {
+				t.Errorf("workflow %q declares state %q twice", wf.code, st.code)
+			}
+			states[st.code] = true
+			if st.stateType == "initial" {
+				initials++
+			}
+		}
+		if initials != 1 {
+			t.Errorf("workflow %q has %d initial states; a record is created into exactly one", wf.code, initials)
+		}
+		fields := crmAllFieldKeys(t, spec)
+		for _, tr := range wf.transitions {
+			if !states[tr.from] {
+				t.Errorf("workflow %q transition %q leaves state %q, which it does not declare", wf.code, tr.code, tr.from)
+			}
+			if !states[tr.to] {
+				t.Errorf("workflow %q transition %q enters state %q, which it does not declare", wf.code, tr.code, tr.to)
+			}
+			for _, g := range tr.requiredFields {
+				if !fields[g.field] {
+					t.Errorf("workflow %q transition %q gates on field %q, which record type %q does not have",
+						wf.code, tr.code, g.field, wf.typeKey)
+				}
+			}
+		}
+	}
+}
+
+// The approval capability stamps the transition CODES its config names. A code
+// that no transition carries means the stamp never fires, and nothing reports
+// it: discount approval would simply never be recorded.
+func TestCRMApprovalCapabilityNamesRealTransitions(t *testing.T) {
+	codesByType := map[string]map[string]bool{}
+	for _, wf := range crmWorkflowSpecs() {
+		if codesByType[wf.typeKey] == nil {
+			codesByType[wf.typeKey] = map[string]bool{}
+		}
+		for _, tr := range wf.transitions {
+			codesByType[wf.typeKey][tr.code] = true
+		}
+	}
+	for _, spec := range crmTypeSpecs() {
+		if spec.capabilities == "" {
+			continue
+		}
+		var entries []struct {
+			Key    string `json:"key"`
+			Config struct {
+				StampKey    string   `json:"stamp_key"`
+				Transitions []string `json:"transitions"`
+			} `json:"config"`
+		}
+		if err := json.Unmarshal([]byte(spec.capabilities), &entries); err != nil {
+			t.Fatalf("type %q: %v", spec.key, err)
+		}
+		for _, e := range entries {
+			if e.Key != "approval" {
+				continue
+			}
+			if len(e.Config.Transitions) == 0 {
+				t.Errorf("type %q enables approval with no transitions; its config is required", spec.key)
+			}
+			for _, code := range e.Config.Transitions {
+				if !codesByType[spec.key][code] {
+					t.Errorf("type %q stamps approval on transition %q, which its workflow does not declare", spec.key, code)
+				}
+			}
+			// The stamp key is reserved: a field of that key would be removed
+			// by the capability, so declaring one is always a mistake.
+			for _, f := range spec.fields {
+				if f.key == e.Config.StampKey {
+					t.Errorf("type %q declares field %q, which the approval capability reserves as its stamp key", spec.key, f.key)
+				}
+			}
+		}
+	}
+}
+
+// A conditional field with no rule makes ValidateRecordValues return a hard
+// error, so EVERY save of that type fails. The seed uses only always/never,
+// and this keeps it that way.
+func TestCRMFieldsAreNeverConditionalWithoutARule(t *testing.T) {
+	for _, spec := range crmTypeSpecs() {
+		for _, f := range spec.fields {
+			if f.required == models.PlatformRequiredConditional {
+				t.Errorf("type %q field %q is conditional, but the CRM seed carries no required_rule for it; every save of %q would fail",
+					spec.key, f.key, spec.key)
+			}
+			switch f.required {
+			case models.PlatformRequiredAlways, models.PlatformRequiredNever, models.PlatformRequiredConditional, models.PlatformRequiredAtState:
+			default:
+				t.Errorf("type %q field %q has required mode %q, which is not one the engine knows", spec.key, f.key, f.required)
+			}
+		}
+	}
+}
+
+// Every type the CRM seeds must get a workflow. A type with none has no state,
+// so no stage gate on it can ever fire and no pipeline can show it.
+func TestEveryCRMTypeHasAWorkflow(t *testing.T) {
+	bound := map[string]bool{}
+	for _, wf := range crmWorkflowSpecs() {
+		bound[wf.typeKey] = true
+	}
+	for _, spec := range crmTypeSpecs() {
+		if !bound[spec.key] {
+			t.Errorf("record type %q has no workflow", spec.key)
+		}
+	}
+}

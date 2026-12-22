@@ -1337,6 +1337,14 @@ func Seed(db *gorm.DB, cfg *config.Config) error {
 	// what that seed wrote. Same gate.
 	seedPlatformPilotWhenEnabled(db, cfg.PlatformEngine.Enabled)
 	seedPlatformSupportRequestWhenEnabled(db, cfg.PlatformEngine.Enabled)
+
+	// The CRM MVP 0 configuration: Lead, Account, Contact, Deal and Task as
+	// record types on the same engine. Behind CRM_SEED, and a no-op with a
+	// warning when PLATFORM_ENGINE is off, because they are record types and
+	// there would be no engine to hold them. It runs after the role block
+	// above for the same reason the platform seed does: its transitions bind
+	// to the admin role, and a transition with no roles is unrestricted.
+	seedCRMWhenEnabled(db, cfg.CRM.Enabled, cfg.PlatformEngine.Enabled)
 	seedPlatformDirDrfWhenEnabled(db, cfg.PlatformEngine.Enabled)
 
 	// KPI Owner and L1 Reviewer — global roles used by the KPI Workflow's

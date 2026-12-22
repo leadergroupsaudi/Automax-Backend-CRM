@@ -113,6 +113,21 @@ func renameLegacyEOPermissions(db *gorm.DB) error {
 	return nil
 }
 
+// renameLegacyEOTimerKeys carries forward the one capability key that carried
+// the old name in its VALUE rather than its identifier: SLA escalation timers
+// were written with capability_key "eo.escalation". A stale key does not
+// error, it simply never matches, so the timers would sit in the table and
+// never fire or be cancelled.
+func renameLegacyEOTimerKeys(db *gorm.DB) error {
+	if !db.Migrator().HasTable("platform_timers") {
+		return nil
+	}
+	if err := db.Exec(`UPDATE platform_timers SET capability_key = 'platform.escalation' WHERE capability_key = 'eo.escalation'`).Error; err != nil {
+		return fmt.Errorf("platform engine: rename legacy escalation timer keys: %w", err)
+	}
+	return nil
+}
+
 // renameLegacyEOTables carries a pre-rename database forward. It runs before
 // any CREATE TABLE IF NOT EXISTS below, because the order matters: create
 // first and the legacy table would be stranded beside an empty new one, with
@@ -151,6 +166,9 @@ func MigratePlatformEngine(db *gorm.DB) error {
 		return err
 	}
 	if err := renameLegacyEOPermissions(db); err != nil {
+		return err
+	}
+	if err := renameLegacyEOTimerKeys(db); err != nil {
 		return err
 	}
 
