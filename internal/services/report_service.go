@@ -66,7 +66,11 @@ type reportService struct {
 	locationRepo       repository.LocationRepository
 	classificationRepo repository.ClassificationRepository
 	workflowRepo       repository.WorkflowRepository
-	queryHandlers      map[string]queryHandlerFn // ← single registry
+	// settingsRepo supplies the deployment's brand colour, so an export looks
+	// like the application it came from. Nil is allowed: the palette falls
+	// back to the blue the writers were hard-coded with.
+	settingsRepo  repository.SettingsRepository
+	queryHandlers map[string]queryHandlerFn // ← single registry
 
 	// Set by SetPlatformSource when the metamodel engine is wired. Nil means
 	// record types are not data sources, which is the correct answer when the
@@ -81,7 +85,7 @@ func NewReportService(
 	locationRepo repository.LocationRepository,
 	classificationRepo repository.ClassificationRepository,
 	workflowRepo repository.WorkflowRepository,
-
+	settingsRepo repository.SettingsRepository,
 ) ReportService {
 	// return &reportService{
 	// 	reportRepo:       reportRepo,
@@ -93,6 +97,7 @@ func NewReportService(
 		locationRepo:       locationRepo,
 		classificationRepo: classificationRepo,
 		workflowRepo:       workflowRepo,
+		settingsRepo:       settingsRepo,
 	}
 	// All four switch statements collapse into this one map.
 	// Adding a new data source = one line here, zero changes elsewhere.
@@ -436,7 +441,7 @@ func (s *reportService) ExportReport(ctx context.Context, req *models.ReportExpo
 	filename += "_" + time.Now().In(loc).Format("2006-01-02_150405")
 	filters := s.buildFilterDisplay(ctx, req.Filters)
 	if req.Format == "xlsx" {
-		xlsxData, err := s.generateExcel(data, req.Columns, title, req.Options, filters, lang)
+		xlsxData, err := s.generateExcel(data, req.Columns, title, req.Options, filters, lang, s.reportPaletteFor(ctx))
 		if err != nil {
 			return nil, "", "", err
 		}
@@ -527,6 +532,7 @@ func (s *reportService) generateExcel(
 	options *models.ReportExportOptions,
 	filterDisplay map[string]interface{},
 	lang string,
+	palette reportPalette,
 ) ([]byte, error) {
 
 	f := excelize.NewFile()
@@ -579,8 +585,8 @@ func (s *reportService) generateExcel(
 	// ── Header style — same as working version ────────────────────────────
 	headerStyleId, err := f.NewStyle(&excelize.Style{
 		Alignment: &excelize.Alignment{Horizontal: "center", Vertical: "center"},
-		Font:      &excelize.Font{Bold: true, Size: 15, Color: "FFFFFF"},
-		Fill:      excelize.Fill{Type: "pattern", Color: []string{"3B82F6"}, Pattern: 1},
+		Font:      &excelize.Font{Bold: true, Size: 15, Color: palette.HeaderText.Hex()},
+		Fill:      excelize.Fill{Type: "pattern", Color: []string{palette.Primary.Hex()}, Pattern: 1},
 	})
 	if err == nil {
 		logErr("SetRowStyle(header)", f.SetRowStyle(sheet, headerRow, headerRow, headerStyleId))
@@ -763,7 +769,7 @@ func (s *reportService) generateExcel(
 
 		filterHeaderStyle, _ := f.NewStyle(&excelize.Style{
 			Font: &excelize.Font{Bold: true, Size: 10},
-			Fill: excelize.Fill{Type: "pattern", Color: []string{"E8EDF5"}, Pattern: 1},
+			Fill: excelize.Fill{Type: "pattern", Color: []string{palette.HeaderTint.Hex()}, Pattern: 1},
 		})
 		rowStr := strconv.Itoa(currentRow)
 		logErr("MergeCell(filters)", f.MergeCell(sheet, "A"+rowStr, lastDataCol+rowStr))
@@ -772,7 +778,7 @@ func (s *reportService) generateExcel(
 		currentRow++
 
 		filterRowStyle, _ := f.NewStyle(&excelize.Style{
-			Fill: excelize.Fill{Type: "pattern", Color: []string{"F5F7FA"}, Pattern: 1},
+			Fill: excelize.Fill{Type: "pattern", Color: []string{palette.RowTint.Hex()}, Pattern: 1},
 		})
 		for _, k := range filterKeys {
 			v := filterDisplay[k]
@@ -786,8 +792,8 @@ func (s *reportService) generateExcel(
 		}
 
 		statsStyle, _ := f.NewStyle(&excelize.Style{
-			Font: &excelize.Font{Bold: true, Size: 10, Color: "3B82F6"},
-			Fill: excelize.Fill{Type: "pattern", Color: []string{"E8EDF5"}, Pattern: 1},
+			Font: &excelize.Font{Bold: true, Size: 10, Color: palette.Primary.Hex()},
+			Fill: excelize.Fill{Type: "pattern", Color: []string{palette.HeaderTint.Hex()}, Pattern: 1},
 		})
 		rowStr = strconv.Itoa(currentRow)
 		setCell("A"+rowStr, fmt.Sprintf("Total Rows: %d", len(data)))
@@ -989,7 +995,16 @@ func setupArabicFont(pdf *gofpdf.Fpdf) {
 		return
 	}
 	pdf.AddUTF8FontFromBytes("NotoArabic", "", fonts.NotoArabicRegular)
-	pdf.AddUTF8FontFromBytes("NotoArabic", "B", fonts.NotoArabicRegular)
+	// The bold face was embedded and then registered as the regular one, so
+	// every heading in an Arabic export was set in the regular weight and the
+	// header row did not read as a header row. Fall back to regular only if
+	// the bold file is genuinely missing.
+	bold := fonts.NotoArabicBold
+	if len(bold) == 0 {
+		log.Println("WARNING: Arabic bold font not loaded, headings will use the regular weight")
+		bold = fonts.NotoArabicRegular
+	}
+	pdf.AddUTF8FontFromBytes("NotoArabic", "B", bold)
 }
 
 func (s *reportService) generatePDF(
@@ -1001,6 +1016,7 @@ func (s *reportService) generatePDF(
 	filterDisplay map[string]interface{}, // NEW
 ) ([]byte, error) {
 
+	palette := s.reportPaletteFor(ctx)
 	lang, _ := ctx.Value(constants.ContextKeys.ACCEPT_LANGUAGE).(string)
 	rtlMode := lang == "ar" || lang == "he" || isRTL(title)
 	arabicLoaded := len(fonts.NotoArabicRegular) > 0
@@ -1046,7 +1062,7 @@ func (s *reportService) generatePDF(
 	}
 
 	drawHeader := func() {
-		pdf.SetFillColor(244, 246, 248)
+		pdf.SetFillColor(palette.HeaderTint.R, palette.HeaderTint.G, palette.HeaderTint.B)
 		pdf.SetTextColor(34, 34, 34)
 
 		orderedCols := columns
@@ -1076,7 +1092,7 @@ func (s *reportService) generatePDF(
 		curX := leftMargin
 
 		// Serial number header cell (always at the visual left)
-		pdf.SetFillColor(244, 246, 248)
+		pdf.SetFillColor(palette.HeaderTint.R, palette.HeaderTint.G, palette.HeaderTint.B)
 		pdf.Rect(curX, startY, snoWidth, hdrH, "FD")
 		pdf.SetXY(curX+1, startY+1)
 		setFont("B", headerFontSize, "")
@@ -1085,7 +1101,7 @@ func (s *reportService) generatePDF(
 
 		for i, col := range orderedCols {
 			hdrLabel := resolveColumnLabel(col.Label, col.LabelAr, lang)
-			pdf.SetFillColor(244, 246, 248)
+			pdf.SetFillColor(palette.HeaderTint.R, palette.HeaderTint.G, palette.HeaderTint.B)
 			pdf.Rect(curX, startY, orderedWidths[i], hdrH, "FD")
 			pdf.SetXY(curX+1, startY+1)
 			setFont("B", headerFontSize, hdrLabel)
@@ -1216,7 +1232,7 @@ func (s *reportService) generatePDF(
 		// Alternating row background
 		var fillR, fillG, fillB int
 		if fill {
-			fillR, fillG, fillB = 240, 245, 255
+			fillR, fillG, fillB = palette.RowTint.R, palette.RowTint.G, palette.RowTint.B
 		} else {
 			fillR, fillG, fillB = 255, 255, 255
 		}
