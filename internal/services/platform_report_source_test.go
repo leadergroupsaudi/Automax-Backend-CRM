@@ -158,3 +158,66 @@ func TestRecordTypesAreNotDataSourcesWhenTheEngineIsOff(t *testing.T) {
 		t.Errorf("got %v, want ErrUnsupportedDataSource", err)
 	}
 }
+
+// The catalogue tells the builder which columns exist; the row builder decides
+// which ones arrive. If they disagree, someone picks a column and gets an empty
+// one with nothing to say why - which is how change_reason and
+// parent_record_id were offered and never delivered.
+func TestEveryOfferedColumnIsAColumnTheRowsCarry(t *testing.T) {
+	repo := &reportNameRepo{
+		users: map[uuid.UUID]string{}, bodies: map[uuid.UUID][2]string{},
+		states: map[uuid.UUID][2]string{}, subjects: map[uuid.UUID][2]string{},
+	}
+	s := &reportService{platformRecords: repo}
+
+	// A type declaring one of each interesting shape, including keys that are
+	// also record columns - which is how a type maps a field onto one.
+	fields := []models.PlatformFieldDef{
+		{Key: "subject_en", Label: "Name", Kind: models.PlatformKindText},
+		{Key: "assigned_user_id", Label: "Owner", Kind: models.PlatformKindUser},
+		{Key: "change_reason", Label: "Change reason", Kind: models.PlatformKindLongText},
+		{Key: "parent_record_id", Label: "Parent", Kind: models.PlatformKindLink},
+		{Key: "lead_score", Label: "Score", Kind: models.PlatformKindNumber},
+		{Key: "account", Label: "Account", Kind: models.PlatformKindLink},
+		{Key: "documenta_folder_id", Label: "Folder", Kind: models.PlatformKindText},
+	}
+
+	rows, err := s.platformReportRows(context.Background(), &models.PlatformRecordFilter{},
+		[]models.PlatformRecord{{ID: uuid.New(), Reference: "LEAD-2026-00001"}}, fields)
+	if err != nil {
+		t.Fatalf("build rows: %v", err)
+	}
+	row := rows[0]
+
+	for _, offered := range platformDataSourceFields(fields) {
+		if _, present := row[offered.Field]; !present {
+			t.Errorf("the builder offers %q (%s) but no row carries it", offered.Field, offered.Label)
+		}
+	}
+
+	// And the other way: the two internal ids are not worth offering.
+	for _, hidden := range []string{"id", "record_type_id", "documenta_folder_id"} {
+		for _, offered := range platformDataSourceFields(fields) {
+			if offered.Field == hidden {
+				t.Errorf("%q is storage, not information; it should not be offered as a column", hidden)
+			}
+		}
+	}
+}
+
+// A record column and a field def of the same key must appear once, or the
+// column picker shows two of everything the type maps onto the engine.
+func TestOfferedColumnsHaveNoDuplicates(t *testing.T) {
+	fields := []models.PlatformFieldDef{
+		{Key: "subject_en", Label: "Name", Kind: models.PlatformKindText},
+		{Key: "reference", Label: "Ref", Kind: models.PlatformKindAutoNumber},
+		{Key: "lead_score", Label: "Score", Kind: models.PlatformKindNumber},
+	}
+	seen := map[string]bool{}
+	for _, f := range platformDataSourceFields(fields) {
+		if seen[f.Field] {
+			t.Errorf("%q is offered twice", f.Field)
+		}
+		seen[f.Field] = true
+	}
+}

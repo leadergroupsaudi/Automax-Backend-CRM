@@ -595,6 +595,15 @@ func (h *ReportHandler) GetExecutionHistory(c *fiber.Ctx) error {
 // Metadata
 
 func (h *ReportHandler) GetDataSources(c *fiber.Ctx) error {
-	dataSources := h.service.GetDataSources(c.UserContext())
-	return utils.SuccessResponse(c, fiber.StatusOK, i18n.T(c.UserContext(), "data_sources_retrieved"), dataSources)
+	// The catalogue is filtered to the record types this caller may read, so
+	// it needs the same scope a query does. Without one the engine's types are
+	// left out entirely rather than all offered.
+	ctx := c.UserContext()
+	if user := h.reportActor(c); user != nil {
+		scope := &models.PlatformRecordFilter{}
+		platformScopeFilter(scope, user)
+		ctx = cstmContext.WithPlatformReportScope(ctx, scope)
+	}
+	dataSources := h.service.GetDataSources(ctx)
+	return utils.SuccessResponse(c, fiber.StatusOK, i18n.T(ctx, "data_sources_retrieved"), dataSources)
 }

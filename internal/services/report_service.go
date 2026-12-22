@@ -1866,6 +1866,13 @@ func (s *reportService) GetExecutionHistory(ctx context.Context, reportID uuid.U
 // Metadata
 
 func (s *reportService) GetDataSources(ctx context.Context) []models.DataSourceInfo {
+	// The hand-written sources, then every record type the caller may report
+	// on. The second list is derived from the metamodel, so a type seeded
+	// tomorrow appears in the builder tomorrow.
+	return append(s.legacyDataSources(), s.platformDataSources(ctx)...)
+}
+
+func (s *reportService) legacyDataSources() []models.DataSourceInfo {
 	return []models.DataSourceInfo{
 		{
 			Name:  "incidents",

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log"
 	"strings"
 	"time"
 
@@ -196,6 +197,7 @@ func (s *reportService) platformReportRows(
 		platformReportMark(userIDs, &records[i].CreatedByID)
 		platformReportMark(bodyIDs, records[i].OwningBodyID)
 		platformReportMark(stateIDs, records[i].StateID)
+		platformReportMark(recordIDs, records[i].ParentRecordID)
 		for _, f := range fields {
 			if repository.PlatformReportIsRecordColumn(f.Key) {
 				continue
@@ -249,6 +251,9 @@ func (s *reportService) platformReportRows(
 			"closed_at":        platformReportTime(rec.ClosedAt),
 			"created_at":       rec.CreatedAt,
 			"updated_at":       rec.UpdatedAt,
+			"change_reason":    rec.ChangeReason,
+			"delay_reason":     rec.DelayReason,
+			"parent_record_id": platformReportSubject(subjects, rec.ParentRecordID),
 			"state_id":         platformReportPair(states, rec.StateID),
 			"owning_body_id":   platformReportPair(bodies, rec.OwningBodyID),
 			"assigned_user_id": platformReportName(users, rec.AssignedUserID),
@@ -387,4 +392,158 @@ func platformReportTime(t *time.Time) any {
 		return nil
 	}
 	return *t
+}
+
+// ── The catalogue ────────────────────────────────────────────────────────
+//
+// The report builder needs to know which data sources exist and what fields
+// each one has. For the twenty legacy sources that is a hand-written list; for
+// a record type it is the type's own definition, which is already the single
+// description of what that type holds. Nothing is written twice.
+
+// platformReportFieldTypes maps a field kind onto the four types the report
+// builder's filter UI understands. A kind it does not name is a string, which
+// is what the builder does with anything it cannot classify anyway.
+var platformReportFieldTypes = map[string]string{
+	models.PlatformKindNumber:   "number",
+	models.PlatformKindPercent:  "number",
+	models.PlatformKindYesNo:    "boolean",
+	models.PlatformKindDate:     "date",
+	models.PlatformKindDateTime: "date",
+}
+
+// platformReportUnfilterable are kinds a filter box cannot usefully offer: a
+// file is a URL list, and a long text is not something anyone filters by
+// equality. They are still readable as columns.
+var platformReportUnfilterable = map[string]bool{
+	models.PlatformKindFile:            true,
+	models.PlatformKindMultiFile:       true,
+	models.PlatformKindLongText:        true,
+	models.PlatformKindMultiUserStatus: true,
+	models.PlatformKindMultiUserAck:    true,
+}
+
+// platformReportRecordColumnFields are the columns every record type has,
+// offered on each one so a report can show a reference and an owner without
+// the type having to declare them.
+var platformReportRecordColumnFields = []models.DataSourceField{
+	{Field: "reference", Label: "Reference", LabelAr: "الرقم المرجعي", Type: "string", Filterable: true, Sortable: true},
+	{Field: "subject_en", Label: "Subject", LabelAr: "الموضوع", Type: "string", Filterable: true, Sortable: true},
+	{Field: "subject_ar", Label: "Subject (Arabic)", LabelAr: "الموضوع بالعربية", Type: "string", Filterable: true, Sortable: true},
+	{Field: "state_id", Label: "Stage", LabelAr: "المرحلة", Type: "uuid", Filterable: true, Sortable: true},
+	{Field: "assigned_user_id", Label: "Owner", LabelAr: "المسؤول", Type: "uuid", Filterable: true, Sortable: true},
+	{Field: "owning_body_id", Label: "Team", LabelAr: "الفريق", Type: "uuid", Filterable: true, Sortable: true},
+	{Field: "priority", Label: "Priority", LabelAr: "الأولوية", Type: "string", Filterable: true, Sortable: true},
+	{Field: "due_date", Label: "Due Date", LabelAr: "تاريخ الاستحقاق", Type: "date", Filterable: true, Sortable: true},
+	{Field: "closed_at", Label: "Closed At", LabelAr: "تاريخ الإغلاق", Type: "date", Filterable: true, Sortable: true},
+	{Field: "created_at", Label: "Created At", LabelAr: "تاريخ الإنشاء", Type: "date", Filterable: true, Sortable: true},
+	{Field: "updated_at", Label: "Updated At", LabelAr: "تاريخ التحديث", Type: "date", Filterable: true, Sortable: true},
+	{Field: "created_by_id", Label: "Created By", LabelAr: "أنشئ بواسطة", Type: "uuid", Filterable: true, Sortable: true},
+}
+
+// platformDataSources describes every record type the caller may report on.
+//
+// Abstract types are left out: they hold no records of their own, so a report
+// on one would always be empty. A type the caller holds no view permission on
+// is left out too - offering a data source that returns nothing is worse than
+// not offering it, because the emptiness looks like missing data.
+func (s *reportService) platformDataSources(ctx context.Context) []models.DataSourceInfo {
+	if s.platformTypes == nil {
+		return nil
+	}
+	types, err := s.platformTypes.List(ctx)
+	if err != nil {
+		log.Printf("report data sources: listing record types failed: %v", err)
+		return nil
+	}
+
+	scope := cstmContext.PlatformReportScope(ctx)
+	var visible map[string]bool
+	if scope != nil && !scope.IsAdmin {
+		visible = map[string]bool{}
+		for _, key := range models.PlatformTypeKeysFromPermissionCodes(scope.PermissionCodes, "view") {
+			visible[key] = true
+		}
+	}
+
+	out := make([]models.DataSourceInfo, 0, len(types))
+	for i := range types {
+		t := types[i]
+		if t.IsAbstract {
+			continue
+		}
+		if visible != nil && !visible[t.Key] {
+			continue
+		}
+		fields, err := PlatformEffectiveFieldsOf(ctx, s.platformTypes, &t)
+		if err != nil {
+			log.Printf("report data sources: fields of %q failed: %v", t.Key, err)
+			continue
+		}
+		out = append(out, models.DataSourceInfo{
+			Name:    t.Key,
+			Label:   t.Name,
+			LabelAr: t.NameAr,
+			Fields:  platformDataSourceFields(fields),
+		})
+	}
+	return out
+}
+
+// platformReportHiddenColumns are record columns no report should offer: two
+// internal ids and the folder handle. They are storage, not information, and a
+// column of UUIDs in a spreadsheet helps nobody.
+var platformReportHiddenColumns = map[string]bool{
+	"id":                  true,
+	"record_type_id":      true,
+	"documenta_folder_id": true,
+}
+
+// platformReportSubject renders a record id as the record it names, or as the
+// placeholder when the caller cannot see it.
+func platformReportSubject(subjects map[uuid.UUID][2]string, id *uuid.UUID) any {
+	if id == nil || *id == uuid.Nil {
+		return nil
+	}
+	pair, ok := subjects[*id]
+	if !ok {
+		return platformReportUnresolved
+	}
+	if pair[1] == "" {
+		return pair[0]
+	}
+	return pair[0] + " - " + pair[1]
+}
+
+// platformDataSourceFields describes a type's fields to the report builder,
+// starting from the columns every record has.
+func platformDataSourceFields(fields []models.PlatformFieldDef) []models.DataSourceField {
+	out := make([]models.DataSourceField, 0, len(fields)+len(platformReportRecordColumnFields))
+	seen := map[string]bool{}
+	for _, f := range platformReportRecordColumnFields {
+		out = append(out, f)
+		seen[f.Field] = true
+	}
+	for _, f := range fields {
+		// A field def whose key is a record column describes a column already
+		// listed above; listing it twice would put two of it in the picker.
+		if seen[f.Key] || platformReportHiddenColumns[f.Key] {
+			continue
+		}
+		seen[f.Key] = true
+		kind := platformReportFieldTypes[f.Kind]
+		if kind == "" {
+			kind = "string"
+		}
+		usable := !platformReportUnfilterable[f.Kind]
+		out = append(out, models.DataSourceField{
+			Field:      f.Key,
+			Label:      f.Label,
+			LabelAr:    f.LabelAr,
+			Type:       kind,
+			Filterable: usable,
+			Sortable:   usable,
+		})
+	}
+	return out
 }

@@ -281,15 +281,19 @@ type ColumnField struct {
 
 // DataSource metadata for frontend
 type DataSourceField struct {
-	Field      string `json:"field"`
-	Label      string `json:"label"`
+	Field string `json:"field"`
+	Label string `json:"label"`
+	// LabelAr is the Arabic label. The builder falls back to Label when it is
+	// empty, which is what the legacy sources rely on.
+	LabelAr    string `json:"label_ar,omitempty"`
 	Type       string `json:"type"` // string, number, date, boolean, uuid
 	Filterable bool   `json:"filterable"`
 	Sortable   bool   `json:"sortable"`
 }
 
 type DataSourceInfo struct {
-	Name   string            `json:"name"`
-	Label  string            `json:"label"`
-	Fields []DataSourceField `json:"fields"`
+	Name    string            `json:"name"`
+	Label   string            `json:"label"`
+	LabelAr string            `json:"label_ar,omitempty"`
+	Fields  []DataSourceField `json:"fields"`
 }
