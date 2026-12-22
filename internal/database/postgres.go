@@ -1331,21 +1331,33 @@ func Seed(db *gorm.DB, cfg *config.Config) error {
 	// regardless, by migrations.MigratePlatformEngine in Migrate.
 	seedPlatformEngineWhenEnabled(db, cfg.PlatformEngine.Enabled)
 
-	// The pilot configuration on top of it: removes Plan 1's smoke types and
-	// marks labels awaiting Arabic sign-off; later tasks add the Executive
-	// Office's real record types. After the platform seed, because it removes
-	// what that seed wrote. Same gate.
-	seedPlatformPilotWhenEnabled(db, cfg.PlatformEngine.Enabled)
-	seedPlatformSupportRequestWhenEnabled(db, cfg.PlatformEngine.Enabled)
+	// The Executive Office pilot configuration on top of it: removes Plan 1's
+	// smoke types and marks labels awaiting Arabic sign-off; later tasks add
+	// the Executive Office's real record types. After the platform seed,
+	// because it removes what that seed wrote.
+	//
+	// NOT ON A CRM. These three install Directive, Assignment, Decision
+	// Record, Draft Decision Study and Execution Plan. They are the Executive
+	// Office's record types, and on a FoxCRM deployment they appear in the
+	// salesperson's register list next to Lead and Opportunity, with
+	// government wording on every label. The engine is shared; the
+	// configuration on top of it is not, so the two baselines exclude each
+	// other. A deployment that genuinely wants both can seed the second by
+	// hand in the type designer, which is the point of the designer.
+	eoPilot := cfg.PlatformEngine.Enabled && !cfg.CRM.Enabled
+	seedPlatformPilotWhenEnabled(db, eoPilot)
+	seedPlatformSupportRequestWhenEnabled(db, eoPilot)
 
-	// The CRM MVP 0 configuration: Lead, Account, Contact, Deal and Task as
-	// record types on the same engine. Behind CRM_SEED, and a no-op with a
-	// warning when PLATFORM_ENGINE is off, because they are record types and
-	// there would be no engine to hold them. It runs after the role block
-	// above for the same reason the platform seed does: its transitions bind
-	// to the admin role, and a transition with no roles is unrestricted.
+	// The FoxCRM MVP 0 configuration: the eleven record types of the field
+	// matrix on the same engine. Behind CRM_SEED, and a no-op with a warning
+	// when PLATFORM_ENGINE is off, because they are record types and there
+	// would be no engine to hold them. It runs after the role block above for
+	// the same reason the platform seed does: its transitions bind to the
+	// admin role, and a transition with no roles is unrestricted.
 	seedCRMWhenEnabled(db, cfg.CRM.Enabled, cfg.PlatformEngine.Enabled)
-	seedPlatformDirDrfWhenEnabled(db, cfg.PlatformEngine.Enabled)
+	crmRemoveSmokeTypesWhenEnabled(db, cfg.CRM.Enabled, cfg.PlatformEngine.Enabled)
+	crmBrandDefaultSettingsWhenEnabled(db, cfg.CRM.Enabled)
+	seedPlatformDirDrfWhenEnabled(db, eoPilot)
 
 	// KPI Owner and L1 Reviewer — global roles used by the KPI Workflow's
 	// Draft→Reviewed→Approved→Active→Closed lifecycle transitions

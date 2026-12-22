@@ -859,6 +859,7 @@ func TestSeedCallsThePlatformPilotSeedAfterThePlatformSeed(t *testing.T) {
 	}
 	pos := map[string]token.Pos{}
 	var args []string
+	var gateIdent string
 	ast.Inspect(seed.Body, func(n ast.Node) bool {
 		call, ok := n.(*ast.CallExpr)
 		if !ok {
@@ -873,14 +874,37 @@ func TestSeedCallsThePlatformPilotSeedAfterThePlatformSeed(t *testing.T) {
 			pos[id.Name] = call.Pos()
 			if id.Name == "seedPlatformPilotWhenEnabled" {
 				for _, a := range call.Args {
-					if sel, ok := a.(*ast.SelectorExpr); ok {
-						args = append(args, sel.Sel.Name)
+					switch e := a.(type) {
+					case *ast.SelectorExpr:
+						args = append(args, e.Sel.Name)
+					case *ast.Ident:
+						gateIdent = e.Name
 					}
 				}
 			}
 		}
 		return true
 	})
+	// The gate may be a local that combines conditions. Resolve it to the
+	// selectors it is assigned from, so this still checks what it is for.
+	if gateIdent != "" {
+		ast.Inspect(seed.Body, func(n ast.Node) bool {
+			as, ok := n.(*ast.AssignStmt)
+			if !ok || len(as.Lhs) != 1 {
+				return true
+			}
+			if id, ok := as.Lhs[0].(*ast.Ident); !ok || id.Name != gateIdent {
+				return true
+			}
+			ast.Inspect(as.Rhs[0], func(m ast.Node) bool {
+				if sel, ok := m.(*ast.SelectorExpr); ok {
+					args = append(args, sel.Sel.Name)
+				}
+				return true
+			})
+			return false
+		})
+	}
 	pilot, ok := pos["seedPlatformPilotWhenEnabled"]
 	if !ok {
 		t.Fatal("Seed does not call seedPlatformPilotWhenEnabled; the pilot seed is wired to nothing")
@@ -892,9 +916,27 @@ func TestSeedCallsThePlatformPilotSeedAfterThePlatformSeed(t *testing.T) {
 	if pilot < platform {
 		t.Error("Seed calls the pilot seed BEFORE the platform seed; it removes what the platform seed writes")
 	}
-	sort.Strings(args)
-	if len(args) != 1 || args[0] != "Enabled" {
-		t.Errorf("the pilot seed is not gated on cfg.PlatformEngine.Enabled: selector args %v", args)
+	// The pilot must be gated on the engine being on AND the deployment not
+	// being a CRM: its Executive Office types would otherwise land in a
+	// salesperson's register list. Both flags read `.Enabled`, so the gate is
+	// recognised by there being two of them rather than one.
+	// Walking the gate expression yields each selector and its qualifier, so
+	// cfg.PlatformEngine.Enabled && !cfg.CRM.Enabled gives
+	// [CRM Enabled Enabled PlatformEngine].
+	seen := map[string]bool{}
+	for _, a := range args {
+		seen[a] = true
+	}
+	if !seen["PlatformEngine"] {
+		t.Errorf("the pilot seed is not gated on cfg.PlatformEngine: selector args %v", args)
+	}
+	// AND not a CRM: the Executive Office's Directive, Assignment and Decision
+	// Record types would otherwise land in a salesperson's register list.
+	if !seen["CRM"] {
+		t.Errorf("the pilot seed does not exclude a CRM deployment: selector args %v", args)
+	}
+	if gateIdent == "" {
+		t.Error("the pilot seed's gate is a bare selector; it must also exclude a CRM deployment")
 	}
 }
 
@@ -980,17 +1022,17 @@ const platformMatrixInheritedSection = "All types (inherited)"
 // on it would pass vacuously, which is this programme's signature defect
 // wearing a different hat.
 var platformMatrixRowCounts = map[string]int{
-	platformMatrixInheritedSection:  17,
-	"Directive":               13,
-	"Draft Decision Study":    21,
-	"Incoming Correspondence": 16,
-	"Execution Plan":          8,
-	"Assignment":              10,
-	"Objection":               6,
-	"Decision Record":         8,
-	"Referral":                9,
-	"Outgoing Reply":          8,
-	"Task":                    10,
+	platformMatrixInheritedSection: 17,
+	"Directive":                    13,
+	"Draft Decision Study":         21,
+	"Incoming Correspondence":      16,
+	"Execution Plan":               8,
+	"Assignment":                   10,
+	"Objection":                    6,
+	"Decision Record":              8,
+	"Referral":                     9,
+	"Outgoing Reply":               8,
+	"Task":                         10,
 }
 
 // platformMatrixRowPattern pulls the backticked keys out of a table cell.

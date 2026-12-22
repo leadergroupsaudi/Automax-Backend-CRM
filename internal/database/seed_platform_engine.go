@@ -165,11 +165,16 @@ func SeedPlatformEngine(db *gorm.DB) { seedPlatformEngine(db) }
 // designer's platformCheckReferencePrefix skips abstract types for exactly that
 // reason), and a prefix here would overlap every descendant's.
 func platformSeedBaseType(db *gorm.DB) (*models.PlatformRecordType, error) {
+	// The base type's name is neutral, like the rest of the engine: the same
+	// base is the root of an Executive Office deployment and a FoxCRM one,
+	// and an admin of either sees this name in the type designer. The
+	// reference pattern stays as it is — abstract types never number
+	// anything, and every concrete type sets its own.
 	base := models.PlatformRecordType{
 		ID:               uuid.New(),
 		Key:              platformBaseTypeKey,
-		Name:             "Executive Office Base Record",
-		NameAr:           "سجل المكتب التنفيذي الأساسي",
+		Name:             "Platform Base Record",
+		NameAr:           "السجل الأساسي للمنصة",
 		Icon:             "file-text",
 		IsAbstract:       true,
 		ReferenceMode:    models.PlatformReferenceModeOwn,

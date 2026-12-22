@@ -1275,7 +1275,7 @@ func platformRemoveSmokeConfiguration(tx *gorm.DB) (bool, error) {
 	if err := tx.Unscoped().Where("id IN ?", smokeIDs).Delete(&models.PlatformRecordType{}).Error; err != nil {
 		return false, fmt.Errorf("delete smoke record types: %w", err)
 	}
-	log.Println("EO pilot: removed Plan 1's smoke configuration (platform_smoke_directive, platform_smoke_task)")
+	log.Println("Platform: removed the engine's smoke configuration (platform_smoke_directive, platform_smoke_task)")
 	return true, nil
 }
 

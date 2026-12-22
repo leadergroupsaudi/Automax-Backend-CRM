@@ -1,6 +1,7 @@
 package database
 
 import (
+	"errors"
 	"fmt"
 	"log"
 
@@ -203,6 +204,33 @@ func crmSeedTx(tx *gorm.DB) error {
 	}
 
 	return tx.Create(&models.PlatformSeedStep{Key: crmSeedStepKey}).Error
+}
+
+// crmRemoveSmokeTypesWhenEnabled clears the engine's smoke scaffolding on a
+// CRM deployment.
+//
+// seedPlatformEngine creates platform_smoke_directive and platform_smoke_task
+// to prove the engine works end to end, and the Executive Office pilot seed is
+// what removes them again. A FoxCRM deployment does not run that pilot — its
+// record types are the Executive Office's — so without this the two smoke
+// types sit in the salesperson's register list for ever.
+//
+// Outside crmSeedTx and its seed-step guard on purpose: this runs every boot
+// and is a no-op once there is nothing to remove, so a database seeded before
+// this existed is cleaned up on its next start rather than needing a migration.
+// platformRemoveSmokeConfiguration already declines to touch a smoke type that
+// holds records, which is what a developer's demo data looks like.
+func crmRemoveSmokeTypesWhenEnabled(db *gorm.DB, crmEnabled, engineEnabled bool) {
+	if !crmEnabled || !engineEnabled {
+		return
+	}
+	err := db.Transaction(func(tx *gorm.DB) error {
+		_, err := platformRemoveSmokeConfiguration(tx)
+		return err
+	})
+	if err != nil {
+		log.Printf("Warning: could not remove the engine's smoke types on a CRM deployment: %v", err)
+	}
 }
 
 // ── Lists ───────────────────────────────────────────────────────────────────
@@ -1181,5 +1209,108 @@ func crmSeedWorkflow(tx *gorm.DB, spec crmWorkflowSpec, ids map[string]uuid.UUID
 		Update("workflow_id", wf.ID).Error; err != nil {
 		return fmt.Errorf("bind workflow %q to record type %q: %w", spec.code, spec.typeKey, err)
 	}
+	return nil
+}
+
+// crmBrandDefaultSettingsWhenEnabled puts FoxCRM's own name, logo and colours
+// on the branding row of a CRM deployment.
+//
+// The frontend's SettingsContext writes settings.primary_color straight into
+// the --primary CSS variable, so whatever sits in this row beats the palette
+// compiled into index.css. Shipped unchanged, that row says Automax, serves
+// /epm-logo.png and paints the app #2563eb blue — on a FoxCRM install the fox
+// never appears and the orange never lands.
+//
+// Three cases, in order:
+//   - no row yet: create one. The row is otherwise created lazily by
+//     settingsRepository.GetOrCreate on the first request, so seeding it here
+//     is what keeps a fresh CRM install from flashing Automax branding at the
+//     first person to open it.
+//   - a row still holding the shipped Automax defaults: rewrite the branding
+//     columns. This is what re-brands a database seeded before this existed.
+//   - anything else: leave it alone. Once an administrator has set their own
+//     branding it is theirs, and this never touches it again.
+//
+// Runs every boot rather than once behind a seed step, because on the first
+// boot of an empty database there may be no row to brand yet.
+func crmBrandDefaultSettingsWhenEnabled(db *gorm.DB, crmEnabled bool) {
+	if !crmEnabled {
+		return
+	}
+	if err := db.Transaction(crmBrandDefaultSettingsTx); err != nil {
+		log.Printf("Warning: could not apply FoxCRM branding to the settings row: %v", err)
+	}
+}
+
+// The branding FoxCRM ships with. primary_color is the logo's orange darkened
+// to 42% lightness: the logo's own #ED411D reaches only 3.9:1 against white
+// type and fails WCAG AA, while this reaches 5.5:1. The exact logo orange is
+// kept as the accent, where it sits behind text rather than under it, and the
+// logo's navy is the secondary.
+const (
+	crmBrandAppName        = "FoxCRM"
+	crmBrandLogoURL        = "/foxcrm.png"
+	crmBrandLogoSmallURL   = "/foxcrm-mark.png"
+	crmBrandFaviconURL     = "/foxcrm-32.png"
+	crmBrandLogoAltText    = "FoxCRM"
+	crmBrandPrimaryColor   = "#C62E10"
+	crmBrandSecondaryColor = "#0B1E3C"
+	crmBrandAccentColor    = "#ED411D"
+)
+
+func crmBrandDefaultSettingsTx(tx *gorm.DB) error {
+	var existing models.Settings
+	err := tx.First(&existing).Error
+	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+		return fmt.Errorf("read settings: %w", err)
+	}
+
+	branding := map[string]any{
+		"app_name":             crmBrandAppName,
+		"app_tagline":          "Leads, accounts and opportunities in one place",
+		"app_description":      "Track every lead from first contact to closed business, and keep the account, the contacts and the work against them together.",
+		"logo_url":             crmBrandLogoURL,
+		"logo_small_url":       crmBrandLogoSmallURL,
+		"favicon_url":          crmBrandFaviconURL,
+		"logo_alt_text":        crmBrandLogoAltText,
+		"primary_color":        crmBrandPrimaryColor,
+		"secondary_color":      crmBrandSecondaryColor,
+		"accent_color":         crmBrandAccentColor,
+		"copyright_text":       "FoxCRM. All rights reserved.",
+		"feature1_title":       "One pipeline",
+		"feature1_description": "Every opportunity by stage, value and expected close, with the approvals the discount needs.",
+		"feature2_title":       "The whole account",
+		"feature2_description": "Accounts, their contacts, and the calls, meetings and tasks against them in one record.",
+		"feature3_title":       "Fields you control",
+		"feature3_description": "Add fields, stages and gates to any record type without a release.",
+	}
+
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		row := models.Settings{
+			ID:                 uuid.New(),
+			DateFormat:         "YYYY-MM-DD",
+			TimeFormat:         "HH:mm:ss",
+			DefaultLanguage:    "en",
+			TotpEnabled:        false,
+			ShowForgotPassword: true,
+		}
+		if err := tx.Create(&row).Error; err != nil {
+			return fmt.Errorf("create settings: %w", err)
+		}
+		if err := tx.Model(&models.Settings{}).Where("id = ?", row.ID).Updates(branding).Error; err != nil {
+			return fmt.Errorf("brand new settings: %w", err)
+		}
+		log.Println("CRM seed: branding set to FoxCRM")
+		return nil
+	}
+
+	// Only the shipped Automax defaults are ours to replace.
+	if existing.AppName != "Automax" || existing.LogoURL != "/epm-logo.png" {
+		return nil
+	}
+	if err := tx.Model(&models.Settings{}).Where("id = ?", existing.ID).Updates(branding).Error; err != nil {
+		return fmt.Errorf("rebrand settings: %w", err)
+	}
+	log.Println("CRM seed: replaced the default Automax branding with FoxCRM")
 	return nil
 }
