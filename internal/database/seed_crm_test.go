@@ -233,3 +233,61 @@ func TestEveryCRMTypeHasAWorkflow(t *testing.T) {
 		}
 	}
 }
+
+// SEPARATION OF DUTIES. A transition an approval capability stamps must be
+// approver-only, so the sales role is left off it. Without this, the
+// salesperson asking for a discount can approve it on their own deal: the
+// engine seals the stamp, the audit trail records an approval, and nothing
+// anywhere reports that the approver and the requester were the same person.
+//
+// This is a spec-level check on purpose. The binding happens in
+// crmSeedWorkflow, which needs a database; the DECISION is in the spec, and
+// that is where it can regress silently.
+func TestApprovalTransitionsAreApproverOnly(t *testing.T) {
+	type key struct{ typeKey, code string }
+	approverOnly := map[key]bool{}
+	declared := map[key]bool{}
+	for _, wf := range crmWorkflowSpecs() {
+		for _, tr := range wf.transitions {
+			k := key{wf.typeKey, tr.code}
+			declared[k] = true
+			approverOnly[k] = tr.approverOnly
+		}
+	}
+
+	checked := 0
+	for _, spec := range crmTypeSpecs() {
+		if spec.capabilities == "" {
+			continue
+		}
+		var entries []struct {
+			Key    string `json:"key"`
+			Config struct {
+				Transitions []string `json:"transitions"`
+			} `json:"config"`
+		}
+		if err := json.Unmarshal([]byte(spec.capabilities), &entries); err != nil {
+			t.Fatalf("type %q: %v", spec.key, err)
+		}
+		for _, e := range entries {
+			if e.Key != "approval" {
+				continue
+			}
+			for _, code := range e.Config.Transitions {
+				k := key{spec.key, code}
+				if !declared[k] {
+					t.Errorf("type %q stamps approval on transition %q, which its workflow does not declare", spec.key, code)
+					continue
+				}
+				checked++
+				if !approverOnly[k] {
+					t.Errorf("type %q: transition %q is stamped by the approval capability but is not approverOnly, so the %q role can approve its own request",
+						spec.key, code, crmSalesRoleCode)
+				}
+			}
+		}
+	}
+	if checked == 0 {
+		t.Fatal("no approval-stamped transition was checked; this test would pass on a seed that lost its approval capability entirely")
+	}
+}

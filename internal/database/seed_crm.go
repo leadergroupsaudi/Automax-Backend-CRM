@@ -51,7 +51,8 @@ const (
 	crmDealTypeKey    = "crm_deal"
 	crmTaskTypeKey    = "crm_task"
 
-	crmSalesRoleCode = "crm_sales"
+	crmSalesRoleCode        = "crm_sales"
+	crmSalesManagerRoleCode = "crm_sales_manager"
 )
 
 // seedCRMWhenEnabled is the gate Seed applies.
@@ -119,12 +120,12 @@ func crmSeedTx(tx *gorm.DB) error {
 		return err
 	}
 
-	salesRole, adminRole, err := crmSeedRoles(tx)
+	roles, err := crmSeedRoles(tx)
 	if err != nil {
 		return err
 	}
 	for _, wf := range crmWorkflowSpecs() {
-		if err := crmSeedWorkflow(tx, wf, ids, adminRole, salesRole); err != nil {
+		if err := crmSeedWorkflow(tx, wf, ids, roles); err != nil {
 			return err
 		}
 	}
@@ -502,37 +503,63 @@ func crmSeedLinkTypes(tx *gorm.DB, ids map[string]uuid.UUID) error {
 
 // ── Roles ───────────────────────────────────────────────────────────────────
 
-// crmSeedRoles returns the roles the CRM transitions are bound to, creating
-// the sales role if it is not there.
+// crmRoles are the roles the CRM transitions bind to. A struct rather than
+// three return values, because they are all models.Role and a swapped pair at
+// a call site would compile and quietly widen who may approve a discount.
+type crmRoles struct {
+	admin        models.Role
+	sales        models.Role
+	salesManager models.Role
+}
+
+// crmSeedRoles returns those roles, creating the two CRM ones if they are not
+// there.
 //
 // A transition with an EMPTY AllowedRoles is NOT restricted — the transition
 // service reads empty as "no restriction" — so leaving this out would let any
 // authenticated user close a deal or disqualify a lead. The roles are looked
 // up rather than assumed, and a missing admin role aborts the whole seed
 // rather than seeding transitions nobody is bound to.
-func crmSeedRoles(tx *gorm.DB) (sales, admin models.Role, err error) {
-	if e := tx.Where("code = ?", "admin").First(&admin).Error; e != nil {
-		return sales, admin, fmt.Errorf("role \"admin\" is required by the CRM workflow transitions and was not found; the CRM seed must run after the role block of Seed: %w", e)
+//
+// SALES MANAGER EXISTS FOR SEPARATION OF DUTIES. Discount approval is the one
+// move a salesperson must not make on their own deal: binding it to the sales
+// role would let the person asking for the discount grant it, which is not an
+// approval, it is a field with extra steps. The engine would have sealed a
+// stamp on it and the audit trail would have looked correct.
+func crmSeedRoles(tx *gorm.DB) (crmRoles, error) {
+	var out crmRoles
+	if err := tx.Where("code = ?", "admin").First(&out.admin).Error; err != nil {
+		return out, fmt.Errorf("role \"admin\" is required by the CRM workflow transitions and was not found; the CRM seed must run after the role block of Seed: %w", err)
 	}
-	e := tx.Where("code = ?", crmSalesRoleCode).First(&sales).Error
-	if e == gorm.ErrRecordNotFound {
-		sales = models.Role{
+	for _, r := range []struct {
+		code, name, nameAr, description string
+		into                            *models.Role
+	}{
+		{crmSalesRoleCode, "CRM Sales", "مبيعات",
+			"Works leads, accounts, contacts and deals in the CRM.", &out.sales},
+		{crmSalesManagerRoleCode, "CRM Sales Manager", "مدير المبيعات",
+			"Approves discounts and other moves a salesperson may not make on their own deal.", &out.salesManager},
+	} {
+		err := tx.Where("code = ?", r.code).First(r.into).Error
+		if err == nil {
+			continue
+		}
+		if err != gorm.ErrRecordNotFound {
+			return out, fmt.Errorf("find role %q: %w", r.code, err)
+		}
+		*r.into = models.Role{
 			ID:          uuid.New(),
-			Name:        "CRM Sales",
-			NameAr:      "مبيعات",
-			Code:        crmSalesRoleCode,
-			Description: "Works leads, accounts, contacts and deals in the CRM.",
+			Name:        r.name,
+			NameAr:      r.nameAr,
+			Code:        r.code,
+			Description: r.description,
 			IsActive:    true,
 		}
-		if e := tx.Create(&sales).Error; e != nil {
-			return sales, admin, fmt.Errorf("create role %q: %w", crmSalesRoleCode, e)
+		if err := tx.Create(r.into).Error; err != nil {
+			return out, fmt.Errorf("create role %q: %w", r.code, err)
 		}
-		return sales, admin, nil
 	}
-	if e != nil {
-		return sales, admin, fmt.Errorf("find role %q: %w", crmSalesRoleCode, e)
-	}
-	return sales, admin, nil
+	return out, nil
 }
 
 // ── Workflows ───────────────────────────────────────────────────────────────
@@ -549,6 +576,11 @@ type crmTransitionSpec struct {
 	code, name, nameAr, from, to string
 	requiredFields               []crmGateSpec
 	requireComment               bool
+	// approverOnly keeps the sales role OFF this transition, leaving admin and
+	// the sales manager. It is set on any move a salesperson must not make on
+	// their own deal — discount approval above all, where binding the sales
+	// role would let the person asking for the discount grant it.
+	approverOnly bool
 }
 
 type crmGateSpec struct {
@@ -608,7 +640,7 @@ func crmWorkflowSpecs() []crmWorkflowSpec {
 				// Deal type's capability config names it.
 				{code: "approve_discount", name: "Approve discount", nameAr: "اعتماد الخصم", from: "negotiation", to: "negotiation",
 					requiredFields: []crmGateSpec{{"discount_percent", "Discount %", "نسبة الخصم"}},
-					requireComment: true},
+					requireComment: true, approverOnly: true},
 				{code: "win", name: "Mark won", nameAr: "تسجيل الفوز", from: "negotiation", to: "won",
 					requiredFields: []crmGateSpec{{"win_reason", "Why was this won?", "سبب الفوز"}}},
 				{code: "lose", name: "Mark lost", nameAr: "تسجيل الخسارة", from: "negotiation", to: "lost",
@@ -661,7 +693,7 @@ func crmWorkflowSpecs() []crmWorkflowSpec {
 	}
 }
 
-func crmSeedWorkflow(tx *gorm.DB, spec crmWorkflowSpec, ids map[string]uuid.UUID, admin, sales models.Role) error {
+func crmSeedWorkflow(tx *gorm.DB, spec crmWorkflowSpec, ids map[string]uuid.UUID, roles crmRoles) error {
 	typeID, ok := ids[spec.typeKey]
 	if !ok {
 		return fmt.Errorf("workflow %q names record type %q, which was not seeded", spec.code, spec.typeKey)
@@ -704,12 +736,18 @@ func crmSeedWorkflow(tx *gorm.DB, spec crmWorkflowSpec, ids map[string]uuid.UUID
 		if !ok {
 			return fmt.Errorf("transition %q of workflow %q enters state %q, which it does not declare", tr.code, spec.code, tr.to)
 		}
+		// Separation of duties: an approver-only move leaves the sales role
+		// off, so the salesperson on the deal cannot make it.
+		allowed := []models.Role{roles.admin, roles.salesManager, roles.sales}
+		if tr.approverOnly {
+			allowed = []models.Role{roles.admin, roles.salesManager}
+		}
 		row := models.WorkflowTransition{
 			ID: uuid.New(), WorkflowID: wf.ID,
 			Name: tr.name, NameAr: tr.nameAr, Code: tr.code,
 			FromStateID: from, ToStateID: to,
 			IsActive: true, SortOrder: i + 1,
-			AllowedRoles: []models.Role{admin, sales},
+			AllowedRoles: allowed,
 		}
 		if err := tx.Create(&row).Error; err != nil {
 			return fmt.Errorf("create transition %q of workflow %q: %w", tr.code, spec.code, err)
