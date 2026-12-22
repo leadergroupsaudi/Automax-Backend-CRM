@@ -140,10 +140,39 @@ func TestEvaluateRejectsNonFinite(t *testing.T) {
 	}
 }
 
+// trim is allowed, and it is allowed for one reason: a name built from parts
+// the person filling the form did not all fill in.
+func TestTrimIsAllowedAndJoinsNameParts(t *testing.T) {
+	ev := New(time.Second)
+
+	if got, err := ev.Eval(`trim("  Faisal Al Harbi  ")`, nil); err != nil || got != "Faisal Al Harbi" {
+		t.Fatalf(`trim of a padded string = %v, %v; want "Faisal Al Harbi"`, got, err)
+	}
+
+	// The shape the CRM's own full-name formulas use: a part that is empty
+	// contributes nothing, not a stray space.
+	const name = `trim(first + (middle == "" ? "" : " " + middle) + (last == "" ? "" : " " + last))`
+	for _, tc := range []struct {
+		first, middle, last, want string
+	}{
+		{"Faisal", "", "Al Harbi", "Faisal Al Harbi"},
+		{"Faisal", "Nasser", "Al Harbi", "Faisal Nasser Al Harbi"},
+		{"Faisal", "", "", "Faisal"},
+	} {
+		got, err := ev.Eval(name, map[string]any{"first": tc.first, "middle": tc.middle, "last": tc.last})
+		if err != nil {
+			t.Fatalf("%q: %v", tc.want, err)
+		}
+		if got != tc.want {
+			t.Errorf("name of (%q, %q, %q) = %q, want %q", tc.first, tc.middle, tc.last, got, tc.want)
+		}
+	}
+}
+
 func TestEvaluateBuiltinsAreDisabled(t *testing.T) {
 	env := map[string]any{"s": "hello", "n": 1.0}
 	tests := []string{
-		`len(s)`, `upper(s)`, `trim(s)`, `split(s, "l")`, `replace(s, "l", "x")`,
+		`len(s)`, `upper(s)`, `split(s, "l")`, `replace(s, "l", "x")`,
 		`filter([1,2,3], # > 1)`, `map([1,2,3], # * 2)`, `reduce([1,2,3], # + #acc)`,
 		`sort([3,1,2])`, `sortBy([1,2], #)`, `all([1], # > 0)`, `sum([1,2])`, `count([1])`,
 		`toJSON(s)`, `fromJSON(s)`, `now()`, `keys({})`, `string(n)`, `type(n)`,

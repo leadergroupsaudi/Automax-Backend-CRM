@@ -16,6 +16,14 @@ import (
 //     (NNNN = 4 digits, NN = 2). A sequence wider than the run is printed in
 //     full, never truncated, so a busy year cannot produce a duplicate.
 //
+// The year may be left out — PREFIX... "N+", for example ACC-NNNNN — and then
+// the counter never restarts. A correspondence reference is naturally scoped
+// to the year it was filed in; a customer account number is not, and resetting
+// it every January would hand two customers the same number. Both forms
+// number from one counter per pattern, and because a year-scoped pattern
+// partitions its counter by year while a year-less one does not, the two can
+// never draw from the same counter even if the rest of the pattern matches.
+//
 // Parent-derived pattern: the same text as the parent's pattern, followed by one
 // suffix segment of letters then "#", for example IN-YYYY-NNNN-R# or
 // CMT-YYYY-NN-M#-I#. The rendered reference is the parent's reference, "-", and
@@ -31,7 +39,10 @@ var (
 )
 
 type platformParsedPattern struct {
-	derived  bool
+	derived bool
+	// yearless is an own-sequence pattern with no YYYY segment: one counter
+	// for the whole pattern, which never restarts.
+	yearless bool
 	segments []string // all segments of the pattern
 }
 
@@ -52,16 +63,24 @@ func parsePlatformPattern(pattern string) (platformParsedPattern, error) {
 		return platformParsedPattern{derived: true, segments: segs}, nil
 	}
 
-	// Own sequence: PREFIX... YYYY N+
-	if len(segs) < 3 || !platformSeqSegment.MatchString(last) || segs[len(segs)-2] != "YYYY" {
-		return platformParsedPattern{}, fmt.Errorf("pattern %q: an own-sequence pattern must end with YYYY then a run of N", pattern)
+	// Own sequence: PREFIX... [YYYY] N+
+	if !platformSeqSegment.MatchString(last) {
+		return platformParsedPattern{}, fmt.Errorf("pattern %q: an own-sequence pattern must end with a run of N, optionally preceded by YYYY", pattern)
 	}
-	for _, s := range segs[:len(segs)-2] {
+	yearless := len(segs) < 3 || segs[len(segs)-2] != "YYYY"
+	prefix := segs[:len(segs)-1]
+	if !yearless {
+		prefix = segs[:len(segs)-2]
+	}
+	if len(prefix) == 0 {
+		return platformParsedPattern{}, fmt.Errorf("pattern %q: an own-sequence pattern needs at least one literal prefix segment", pattern)
+	}
+	for _, s := range prefix {
 		if !platformLiteralSeg.MatchString(s) || s == "YYYY" || platformSeqSegment.MatchString(s) {
 			return platformParsedPattern{}, fmt.Errorf("pattern %q: prefix segment %q must be a literal", pattern, s)
 		}
 	}
-	return platformParsedPattern{segments: segs}, nil
+	return platformParsedPattern{yearless: yearless, segments: segs}, nil
 }
 
 // RenderReference renders a record reference from its type's pattern. year is
@@ -87,22 +106,25 @@ func RenderReference(pattern string, parentRef string, year int, seq int) (strin
 		return parentRef + "-" + suffix + strconv.Itoa(seq), nil
 	}
 
-	if year < 1000 || year > 9999 {
-		return "", fmt.Errorf("year %d is not a four-digit year", year)
-	}
 	width := len(p.segments[len(p.segments)-1])
 	out := make([]string, len(p.segments))
 	copy(out, p.segments)
-	out[len(out)-2] = strconv.Itoa(year)
 	out[len(out)-1] = fmt.Sprintf("%0*d", width, seq)
+	if !p.yearless {
+		if year < 1000 || year > 9999 {
+			return "", fmt.Errorf("year %d is not a four-digit year", year)
+		}
+		out[len(out)-2] = strconv.Itoa(year)
+	}
 	return strings.Join(out, "-"), nil
 }
 
 // PlatformSequenceScope names the counter a reference draws its sequence from, for
 // PlatformSequenceRepository.NextInScope. The scope is "<pattern>|<partition>": the
 // partition is the parent's reference for a derived pattern (each parent counts
-// its own children) and the year for an own-sequence one (the counter restarts
-// each year). "|" cannot occur in a valid pattern or reference, so two
+// its own children), the year for a year-scoped own-sequence one (the counter
+// restarts each year), and "*" for a year-less one (it never restarts).
+// "|" cannot occur in a valid pattern or reference, so two
 // different (pattern, partition) pairs can never yield the same string.
 func PlatformSequenceScope(pattern string, parentRef string, year int) (string, error) {
 	p, err := parsePlatformPattern(pattern)
@@ -114,6 +136,11 @@ func PlatformSequenceScope(pattern string, parentRef string, year int) (string, 
 			return "", fmt.Errorf("pattern %q is parent-derived but no parent reference was given", pattern)
 		}
 		return pattern + "|" + parentRef, nil
+	}
+	if p.yearless {
+		// One counter for the whole pattern. "*" is not a digit, so this can
+		// never be the same string as a year partition.
+		return pattern + "|*", nil
 	}
 	return pattern + "|" + strconv.Itoa(year), nil
 }

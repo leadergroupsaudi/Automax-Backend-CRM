@@ -2621,9 +2621,10 @@ func TestExecutionPlanHasNoTableField(t *testing.T) {
 //
 // It returns an error for exactly the inputs the real parser rejects: a
 // parent-derived pattern is the parent's segments plus one segment of letters
-// then `#`; an own-sequence pattern ends with YYYY then a run of N; and a
-// parent-derived pattern needs a parent reference of exactly the pattern's
-// segment count less one.
+// then `#`; an own-sequence pattern ends with a run of N, optionally preceded
+// by YYYY (a year-less pattern such as CON-NNNNN never restarts its counter);
+// and a parent-derived pattern needs a parent reference of exactly the
+// pattern's segment count less one.
 func platformPatternRenders(pattern, parentRef string) error {
 	segs := strings.Split(pattern, "-")
 	if pattern == "" {
@@ -2645,10 +2646,17 @@ func platformPatternRenders(pattern, parentRef string) error {
 		}
 		return nil
 	}
-	if len(segs) < 3 || !regexp.MustCompile(`^N+$`).MatchString(last) || segs[len(segs)-2] != "YYYY" {
-		return fmt.Errorf("pattern %q: an own-sequence pattern must end with YYYY then a run of N", pattern)
+	if !regexp.MustCompile(`^N+$`).MatchString(last) {
+		return fmt.Errorf("pattern %q: an own-sequence pattern must end with a run of N, optionally preceded by YYYY", pattern)
 	}
-	for _, s := range segs[:len(segs)-2] {
+	prefix := segs[:len(segs)-1]
+	if len(segs) >= 3 && segs[len(segs)-2] == "YYYY" {
+		prefix = segs[:len(segs)-2]
+	}
+	if len(prefix) == 0 {
+		return fmt.Errorf("pattern %q: an own-sequence pattern needs at least one literal prefix segment", pattern)
+	}
+	for _, s := range prefix {
 		if !regexp.MustCompile(`^[A-Za-z0-9]+$`).MatchString(s) || s == "YYYY" || regexp.MustCompile(`^N+$`).MatchString(s) {
 			return fmt.Errorf("pattern %q: prefix segment %q must be a literal", pattern, s)
 		}

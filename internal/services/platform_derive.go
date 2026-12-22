@@ -46,8 +46,19 @@ var ErrPlatformDeriveCycle = errors.New("derived fields form a dependency cycle"
 //	          children_<type>_count                number of children of that type (always set)
 //	ancestor: ancestor_<type>_<field>              e.g. ancestor_office_direction_acknowledged_on
 //
-// Keys with no value are omitted from the env, never set to nil, so a formula
-// over missing data yields platformformula.ErrUnresolvedReference. Child aggregates
+// An own dependency may add "optional": true, and then a field with no value
+// enters the env as its kind's empty value instead of being left out. That is
+// how a formula names a field nobody is obliged to fill in: a full name is
+// first + middle + last, and most people have no middle name, so without this
+// every such formula fails on most records. It is own-scope only — a child
+// aggregate or an ancestor read has no single field whose emptiness this
+// could stand for — and only for the kinds that have an unambiguous empty
+// value: text and its relatives, numbers, and yes/no. A date has none (the
+// zero time is a real date in year 1, and arithmetic on it is nonsense), so
+// declaring one optional is a configuration error rather than a silent zero.
+//
+// Keys with no value are otherwise omitted from the env, never set to nil, so a
+// formula over missing data yields platformformula.ErrUnresolvedReference. Child aggregates
 // skip children lacking a numeric value; if none has one the aggregate key is
 // omitted. String values shaped like YYYY-MM-DD or RFC 3339 become time.Time.
 type platformDependency struct {
@@ -55,6 +66,7 @@ type platformDependency struct {
 	Type       string   `json:"type"`
 	Field      string   `json:"field"`
 	Aggregates []string `json:"aggregates"`
+	Optional   bool     `json:"optional"`
 }
 
 const (
@@ -72,9 +84,11 @@ func RecomputeDerived(ctx context.Context, fields []models.PlatformFieldDef, rec
 	result := map[string]any{}
 
 	derived := map[string]*models.PlatformFieldDef{}
+	kinds := map[string]string{}
 	var order []string
 	for i := range fields {
 		f := &fields[i]
+		kinds[f.Key] = f.Kind
 		if f.Provenance == models.PlatformProvenanceDerived && strings.TrimSpace(f.Formula) != "" {
 			derived[f.Key] = f
 			order = append(order, f.Key)
@@ -92,7 +106,7 @@ func RecomputeDerived(ctx context.Context, fields []models.PlatformFieldDef, rec
 				continue
 			}
 		}
-		if err := platformCheckDeps(d); err != nil {
+		if err := platformCheckDeps(d, kinds); err != nil {
 			errs = append(errs, fmt.Errorf("derived field %q: %w", key, err))
 			continue
 		}
@@ -120,7 +134,16 @@ func RecomputeDerived(ctx context.Context, fields []models.PlatformFieldDef, rec
 		}
 		var depErr error
 		for _, d := range parsed[key] {
-			if deps == nil && d.Scope != platformScopeOwn {
+			if d.Scope == platformScopeOwn {
+				if _, present := env[d.Field]; !present && d.Optional {
+					// Checked when the dependency was parsed, so the kind is
+					// known to have one.
+					v, _ := platformEmptyValue(kinds[d.Field])
+					env[d.Field] = v
+				}
+				continue
+			}
+			if deps == nil {
 				depErr = errors.New("no dependency loader configured for a child or ancestor dependency")
 				break
 			}
@@ -172,13 +195,39 @@ func RecomputeDerived(ctx context.Context, fields []models.PlatformFieldDef, rec
 	return result, errors.Join(errs...)
 }
 
-func platformCheckDeps(deps []platformDependency) error {
+// platformEmptyValue is what an optional own field stands in as when it has no
+// value. The second result is false for a kind that has no sensible empty
+// value, which is most of them: a date, a file, anything multi-valued.
+func platformEmptyValue(kind string) (any, bool) {
+	switch kind {
+	case models.PlatformKindText, models.PlatformKindLongText, models.PlatformKindDropdown,
+		models.PlatformKindEmail, models.PlatformKindPhone, models.PlatformKindURL,
+		models.PlatformKindLink, models.PlatformKindUser, models.PlatformKindOrgUnit,
+		models.PlatformKindExternalBody, models.PlatformKindWorkflowState:
+		return "", true
+	case models.PlatformKindNumber, models.PlatformKindPercent:
+		return 0.0, true
+	case models.PlatformKindYesNo:
+		return false, true
+	}
+	return nil, false
+}
+
+func platformCheckDeps(deps []platformDependency, kinds map[string]string) error {
 	for _, d := range deps {
 		if d.Field == "" && d.Scope != platformScopeChild {
 			return fmt.Errorf("recompute_on %q entry needs a field", d.Scope)
 		}
+		if d.Optional && d.Scope != platformScopeOwn {
+			return fmt.Errorf("recompute_on %q entry cannot be optional; only an own field can be", d.Scope)
+		}
 		switch d.Scope {
 		case platformScopeOwn:
+			if d.Optional {
+				if _, ok := platformEmptyValue(kinds[d.Field]); !ok {
+					return fmt.Errorf("field %q is of kind %q, which has no empty value, so it cannot be optional", d.Field, kinds[d.Field])
+				}
+			}
 		case platformScopeChild, platformScopeAncestor:
 			if d.Type == "" {
 				return fmt.Errorf("recompute_on %q entry needs a type", d.Scope)

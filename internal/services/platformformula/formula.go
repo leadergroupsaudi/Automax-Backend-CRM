@@ -15,6 +15,7 @@
 //
 //	operators:  + - * / % **  == != < <= > >=  and or not  ?:  in
 //	numeric:    abs ceil floor round min max int float
+//	text:       trim
 //	dates:      date("2026-03-10")  days(n) weeks(n) hours(n)  days_between(a, b)
 //
 // A duration is written with a unit function: "visit_date - days(2)" is two
@@ -51,7 +52,11 @@ const maxNodes = 500
 
 // allowedBuiltins is the whole set of expr builtins a formula can reach. Every
 // other builtin is disabled at compile time.
-var allowedBuiltins = []string{"abs", "ceil", "floor", "round", "min", "max", "date"}
+//
+// trim is here for the one thing text formulas are actually for: joining a
+// person's name out of parts that are not all filled in. Without it, a middle
+// name nobody entered leaves a double space in the middle of every full name.
+var allowedBuiltins = []string{"abs", "ceil", "floor", "round", "min", "max", "date", "trim"}
 
 // Evaluator evaluates formulas. A non-positive Timeout (including the zero
 // value) falls back to DefaultTimeout; New is the usual constructor.

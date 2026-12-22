@@ -29,6 +29,37 @@ func TestRenderReferenceOwnSequence(t *testing.T) {
 	}
 }
 
+// A pattern may leave the year out: the counter then never restarts, which is
+// what an account or contact number wants (see parsePlatformPattern's grammar).
+func TestRenderReferenceYearlessOwnSequence(t *testing.T) {
+	tests := []struct {
+		name    string
+		pattern string
+		year    int
+		seq     int
+		want    string
+	}{
+		{"five digits", "CON-NNNNN", 2026, 7, "CON-00007"},
+		{"four digits", "TERR-NNNN", 2026, 42, "TERR-0042"},
+		{"multi-segment prefix", "CRM-TEAM-NNN", 2026, 1, "CRM-TEAM-001"},
+		{"overflow widens rather than truncates", "COMP-NNNN", 2026, 123456, "COMP-123456"},
+		// The year is not part of the pattern, so it is not read at all: a
+		// value that a year-scoped pattern would reject renders fine here.
+		{"year is ignored, not validated", "ACC-NNNNN", 99999, 3, "ACC-00003"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := RenderReference(tt.pattern, "", tt.year, tt.seq)
+			if err != nil {
+				t.Fatalf("RenderReference(%q) error: %v", tt.pattern, err)
+			}
+			if got != tt.want {
+				t.Errorf("RenderReference(%q) = %q, want %q", tt.pattern, got, tt.want)
+			}
+		})
+	}
+}
+
 func TestRenderReferenceParentDerived(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -72,7 +103,8 @@ func TestRenderReferenceRejectsBadInput(t *testing.T) {
 		{"zero sequence", "IN-YYYY-NNNN", "", 2026, 0},
 		{"negative sequence", "IN-YYYY-NNNN", "", 2026, -1},
 		{"own pattern without a sequence token", "IN-YYYY", "", 2026, 1},
-		{"own pattern without a year", "IN-NNNN", "", 2026, 1},
+		{"own pattern with no literal prefix", "NNNN", "", 2026, 1},
+		{"year-less prefix that is itself a sequence run", "NNN-NNNN", "", 2026, 1},
 		{"own pattern with year out of range", "IN-YYYY-NNNN", "", 99999, 1},
 		{"two # in one segment", "IN-YYYY-NNNN-R##", "IN-2026-0001", 2026, 1},
 		{"suffix segment without a letter", "IN-YYYY-NNNN-#", "IN-2026-0001", 2026, 1},
@@ -101,6 +133,11 @@ func TestPlatformSequenceScope(t *testing.T) {
 		{"child, different parents", platformScope(t, child, "IN-2026-0001", 2026), platformScope(t, child, "IN-2026-0002", 2026), false},
 		{"child, same parent", platformScope(t, child, "IN-2026-0001", 2026), platformScope(t, child, "IN-2026-0001", 2026), true},
 		{"different patterns, same parent", platformScope(t, "CMT-YYYY-NN-M#", "CMT-2026-03", 2026), platformScope(t, "CMT-YYYY-NN-X#", "CMT-2026-03", 2026), false},
+		// A year-less pattern draws from one counter whatever the year...
+		{"year-less, different years", platformScope(t, "CON-NNNNN", "", 2025), platformScope(t, "CON-NNNNN", "", 2026), true},
+		// ...and it is never the counter a year-scoped pattern of the same
+		// shape would use, so neither can hand out the other's numbers.
+		{"year-less is not a year-scoped partition", platformScope(t, "CON-NNNNN", "", 2026), platformScope(t, "CON-YYYY-NNNNN", "", 2026), false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

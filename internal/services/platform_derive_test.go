@@ -254,3 +254,124 @@ func TestRecomputeIsOrderIndependent(t *testing.T) {
 		}
 	})
 }
+
+// platformUserField is an ordinary field definition, which RecomputeDerived
+// needs alongside the derived ones: an optional dependency stands in for its
+// kind's empty value, and the kind is on the definition.
+func platformUserField(key, kind string) models.PlatformFieldDef {
+	return models.PlatformFieldDef{Key: key, Kind: kind, Provenance: models.PlatformProvenanceUser}
+}
+
+func platformOptionalOwn(field string) map[string]any {
+	return map[string]any{"scope": "own", "field": field, "optional": true}
+}
+
+// The case the CRM's full-name formulas are built on: most people have no
+// middle name, and without an optional dependency every one of those records
+// would compute no name at all.
+func TestOptionalOwnFieldStandsInForWhatWasNotFilledIn(t *testing.T) {
+	const nameFormula = `trim(first_name_en + (middle_name == "" ? "" : " " + middle_name) + (last_name_en == "" ? "" : " " + last_name_en))`
+	deps := []map[string]any{
+		{"scope": "own", "field": "first_name_en"},
+		platformOptionalOwn("middle_name"),
+		platformOptionalOwn("last_name_en"),
+	}
+	fields := []models.PlatformFieldDef{
+		platformUserField("first_name_en", models.PlatformKindText),
+		platformUserField("middle_name", models.PlatformKindText),
+		platformUserField("last_name_en", models.PlatformKindText),
+		platformDerivedField("subject_en", nameFormula, deps),
+	}
+
+	for _, tc := range []struct{ name, values, want string }{
+		{"no middle name", `{"first_name_en":"Faisal","last_name_en":"Al Harbi"}`, "Faisal Al Harbi"},
+		{"all three", `{"first_name_en":"Faisal","middle_name":"Nasser","last_name_en":"Al Harbi"}`, "Faisal Nasser Al Harbi"},
+		{"first name only", `{"first_name_en":"Faisal"}`, "Faisal"},
+		{"an empty string is as absent as a missing key", `{"first_name_en":"Faisal","middle_name":"  "}`, "Faisal"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := platformRec(tc.values)
+			got, err := RecomputeDerived(context.Background(), fields, &rec, &platformFakeDeps{})
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if got["subject_en"] != tc.want {
+				t.Errorf("subject_en = %q, want %q", got["subject_en"], tc.want)
+			}
+		})
+	}
+}
+
+// Without the optional flag the same formula must still fail loudly, so a
+// missing roll-up is never quietly turned into an empty string.
+func TestAnOwnFieldIsNotOptionalUnlessItSaysSo(t *testing.T) {
+	fields := []models.PlatformFieldDef{
+		platformUserField("first_name_en", models.PlatformKindText),
+		platformUserField("middle_name", models.PlatformKindText),
+		platformDerivedField("subject_en", `first_name_en + middle_name`, platformOwn("first_name_en", "middle_name")),
+	}
+	rec := platformRec(`{"first_name_en":"Faisal"}`)
+	got, err := RecomputeDerived(context.Background(), fields, &rec, &platformFakeDeps{})
+	if !errors.Is(err, platformformula.ErrUnresolvedReference) {
+		t.Fatalf("error = %v, want an unresolved reference", err)
+	}
+	if _, ok := got["subject_en"]; ok {
+		t.Errorf("subject_en was computed from data that is not there: %v", got["subject_en"])
+	}
+}
+
+func TestOptionalNumberAndYesNoStandInWithZeroAndFalse(t *testing.T) {
+	fields := []models.PlatformFieldDef{
+		platformUserField("expected_value", models.PlatformKindNumber),
+		platformUserField("exchange_rate", models.PlatformKindNumber),
+		platformUserField("is_key_account", models.PlatformKindYesNo),
+		platformDerivedField("base_value", "expected_value * exchange_rate",
+			[]map[string]any{platformOptionalOwn("expected_value"), platformOptionalOwn("exchange_rate")}),
+		platformDerivedField("flagged", "is_key_account ? 1 : 0",
+			[]map[string]any{platformOptionalOwn("is_key_account")}),
+	}
+	rec := platformRec(`{"expected_value":250000}`)
+	got, err := RecomputeDerived(context.Background(), fields, &rec, &platformFakeDeps{})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if got["base_value"] != 0.0 {
+		t.Errorf("base_value = %v, want 0 (no exchange rate was given)", got["base_value"])
+	}
+	if got["flagged"] != 0 {
+		t.Errorf("flagged = %v, want 0 (the yes/no was not answered)", got["flagged"])
+	}
+}
+
+// A kind with no unambiguous empty value must be refused rather than silently
+// given the zero time, which is a real date in year 1 that arithmetic would
+// happily use.
+func TestOptionalIsRefusedForAKindWithNoEmptyValue(t *testing.T) {
+	fields := []models.PlatformFieldDef{
+		platformUserField("closed_on", models.PlatformKindDate),
+		platformDerivedField("age", "days_between(closed_on, closed_on)",
+			[]map[string]any{platformOptionalOwn("closed_on")}),
+	}
+	rec := platformRec(`{}`)
+	got, err := RecomputeDerived(context.Background(), fields, &rec, &platformFakeDeps{})
+	if err == nil {
+		t.Fatal("an optional date was accepted; want a configuration error")
+	}
+	if errors.Is(err, platformformula.ErrUnresolvedReference) {
+		t.Errorf("reported as missing data; a bad declaration is a broken configuration: %v", err)
+	}
+	if _, ok := got["age"]; ok {
+		t.Error("the field was computed anyway")
+	}
+}
+
+func TestOptionalIsRefusedOutsideOwnScope(t *testing.T) {
+	fields := []models.PlatformFieldDef{
+		platformDerivedField("total", "children_crm_task_sum_hours",
+			[]map[string]any{{"scope": "child", "type": "crm_task", "field": "hours", "optional": true}}),
+	}
+	rec := platformRec(`{}`)
+	if _, err := RecomputeDerived(context.Background(), fields, &rec, &platformFakeDeps{}); err == nil {
+		t.Fatal("an optional child aggregate was accepted; want a configuration error")
+	}
+}
