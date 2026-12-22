@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"sort"
 	"strings"
 
 	"github.com/automax/backend/internal/models"
@@ -273,6 +274,14 @@ func crmRepairFieldConfigWhenEnabled(db *gorm.DB, crmEnabled, engineEnabled bool
 	if created > 0 || wired > 0 {
 		log.Printf("CRM: %d field link type(s) created, %d link field(s) bound to one", created, wired)
 	}
+	narrowed, err := crmConvergeLinkCardinality(db)
+	if err != nil {
+		log.Printf("Warning: could not converge the CRM link cardinality: %v", err)
+		return
+	}
+	if narrowed > 0 {
+		log.Printf("CRM: %d link type(s) narrowed to one link per record", narrowed)
+	}
 }
 
 // crmConvergeFieldLinkTypes creates the link type behind each single-link
@@ -362,20 +371,11 @@ func crmBindLinkFields(db *gorm.DB) (int, error) {
 			if f.kind != models.PlatformKindLink {
 				continue
 			}
-			cfg := f.config
-			if cfg == "" {
-				cfg = `{}`
-			}
-			want, err := crmWithFieldLinkType(cfg, spec.key, f.key)
+			key, err := crmFieldNamedLinkType(spec.key, f)
 			if err != nil {
-				return wired, fmt.Errorf("field %q on %q: %w", f.key, spec.key, err)
+				return wired, err
 			}
-			var wantCfg map[string]any
-			if err := json.Unmarshal([]byte(want), &wantCfg); err != nil {
-				return wired, fmt.Errorf("field %q on %q: configuration does not parse: %w", f.key, spec.key, err)
-			}
-			key, _ := wantCfg["link_type_key"].(string)
-			if strings.TrimSpace(key) == "" {
+			if key == "" {
 				continue
 			}
 			var n int64
@@ -418,6 +418,138 @@ func crmBindLinkFields(db *gorm.DB) (int, error) {
 		}
 	}
 	return wired, nil
+}
+
+// crmFieldNamedLinkType is the link type key one field spec names — the one
+// generated from the field, or the relationship the field declares for itself
+// — or "" for a field that is not a single link. It reads the configuration
+// through crmWithFieldLinkType, the same function the seed writes with, so a
+// repair and a fresh seed cannot disagree about what a field names.
+func crmFieldNamedLinkType(typeKey string, f crmFieldSpec) (string, error) {
+	if f.kind != models.PlatformKindLink {
+		return "", nil
+	}
+	cfg := f.config
+	if cfg == "" {
+		cfg = `{}`
+	}
+	want, err := crmWithFieldLinkType(cfg, typeKey, f.key)
+	if err != nil {
+		return "", fmt.Errorf("field %q on %q: %w", f.key, typeKey, err)
+	}
+	var m map[string]any
+	if err := json.Unmarshal([]byte(want), &m); err != nil {
+		return "", fmt.Errorf("field %q on %q: configuration does not parse: %w", f.key, typeKey, err)
+	}
+	key, _ := m["link_type_key"].(string)
+	return strings.TrimSpace(key), nil
+}
+
+// crmFieldNamedLinkTypeKeys is every link type key a single-link CRM field
+// names, in a stable order. multi_link fields are excluded with the rest of
+// the engine's reasons: the link layer reads a field's value as ONE record id
+// and ignores them entirely.
+func crmFieldNamedLinkTypeKeys() ([]string, error) {
+	seen := map[string]bool{}
+	var out []string
+	for _, spec := range crmTypeSpecs() {
+		for _, f := range spec.fields {
+			key, err := crmFieldNamedLinkType(spec.key, f)
+			if err != nil {
+				return nil, err
+			}
+			if key == "" || seen[key] {
+				continue
+			}
+			seen[key] = true
+			out = append(out, key)
+		}
+	}
+	sort.Strings(out)
+	return out, nil
+}
+
+// crmConvergeLinkCardinality narrows every link type a single-link field names
+// to one link per record, for a deployment seeded while one of them was still
+// declared as many.
+//
+// Cardinality is not a preference here, which is why this pass overrides what
+// it finds while its sibling crmBindLinkFields leaves an administrator's
+// choice alone: a field OWNS its link, and the engine finds that link by (link
+// type, record) and takes the oldest. A field-backed link type that allows a
+// second row gives the field a link it cannot see — and the next edit of the
+// field re-points or deletes the wrong row. Every rewrite is logged so the
+// change is not silent.
+//
+// Cardinality bounds the SOURCE side only (services.ValidateLink counts
+// outgoing links), so narrowing one of these says "a task is about one
+// record". It says nothing about how many tasks an account may carry.
+//
+// Nothing is narrowed while the data would contradict it: a record already
+// holding two links of that type would be refused its next save, with a
+// message about the record it picked rather than the extra row that is really
+// blocking it. Those records are named in a warning instead, because there is
+// no API that deletes a link row — clearing them is an operator's job.
+func crmConvergeLinkCardinality(db *gorm.DB) (int, error) {
+	keys, err := crmFieldNamedLinkTypeKeys()
+	if err != nil {
+		return 0, err
+	}
+	if len(keys) == 0 {
+		return 0, nil
+	}
+
+	narrowed := 0
+	err = db.Transaction(func(tx *gorm.DB) error {
+		// One grouped query rather than one per key: the probe and the
+		// narrowing then read the same snapshot of the link table.
+		//
+		// Joined to platform_records because platform_record_links has no
+		// deleted_at of its own and nothing clears it when a record is soft
+		// deleted: counting the links of a record in the trash would block the
+		// repair for ever, on every boot, over a record nobody can see.
+		type crowded struct {
+			LinkTypeKey  string
+			FromRecordID string
+		}
+		var rows []crowded
+		if err := tx.Raw(`
+			SELECT l.link_type_key AS link_type_key, l.from_record_id::text AS from_record_id
+			FROM platform_record_links l
+			JOIN platform_records r ON r.id = l.from_record_id
+			WHERE l.link_type_key IN ? AND r.deleted_at IS NULL
+			GROUP BY l.link_type_key, l.from_record_id
+			HAVING COUNT(*) > 1`, keys).Scan(&rows).Error; err != nil {
+			return fmt.Errorf("look for records holding more than one link of a type: %w", err)
+		}
+		blocked := map[string][]string{}
+		for _, row := range rows {
+			blocked[row.LinkTypeKey] = append(blocked[row.LinkTypeKey], row.FromRecordID)
+		}
+
+		for _, key := range keys {
+			if ids := blocked[key]; len(ids) > 0 {
+				log.Printf("Warning: CRM: link type %q still allows more than one link per record, because %d record(s) already hold two or more of it: %s. A link field cannot own more than one link; remove the extra rows and restart.",
+					key, len(ids), strings.Join(ids, ", "))
+				continue
+			}
+			// An empty cardinality counts as not narrowed: ValidateLink
+			// compares against "one" exactly and reads everything else,
+			// blank included, as unbounded.
+			res := tx.Model(&models.PlatformLinkType{}).
+				Where("key = ? AND (cardinality IS NULL OR cardinality <> ?)", key, models.PlatformCardinalityOne).
+				Update("cardinality", models.PlatformCardinalityOne)
+			if res.Error != nil {
+				return fmt.Errorf("narrow link type %q: %w", key, res.Error)
+			}
+			if res.RowsAffected > 0 {
+				log.Printf("CRM: link type %q now allows one link per record; it is named by a link field, which can only own one", key)
+				narrowed += int(res.RowsAffected)
+			}
+		}
+		return nil
+	})
+	return narrowed, err
 }
 
 // crmRepairFieldConfig is the body of the repair, separated so a test can run
@@ -1423,6 +1555,20 @@ func crmFieldLinkTypes() []crmFieldLinkTypeSpec {
 // all link types, not foreign keys, which is why an administrator can add
 // another relationship later without a migration.
 func crmSeedLinkTypes(tx *gorm.DB, ids map[string]uuid.UUID) error {
+	links := crmLinkTypeSpecs(ids)
+	for i := range links {
+		links[i].ID = uuid.New()
+		if err := tx.Create(&links[i]).Error; err != nil {
+			return fmt.Errorf("create link type %q: %w", links[i].Key, err)
+		}
+	}
+	return nil
+}
+
+// crmLinkTypeSpecs is every link type the CRM seeds, declared without a
+// database so a test can read the cardinality the seed intends rather than
+// parse the source or boot Postgres to find out.
+func crmLinkTypeSpecs(ids map[string]uuid.UUID) []models.PlatformLinkType {
 	j := func(keys ...string) datatypes.JSON {
 		out := "["
 		for i, k := range keys {
@@ -1469,10 +1615,19 @@ func crmSeedLinkTypes(tx *gorm.DB, ids map[string]uuid.UUID) error {
 			// An activity hangs off anything. These three are what make the
 			// timeline on an Account or an Opportunity possible without a
 			// table per relationship. FRD §17.
+			//
+			// ONE, unlike its two siblings below, because this one is named by
+			// a field: crm_task.related_record. Cardinality bounds the SOURCE
+			// side only — one outgoing link per task — so an account still
+			// carries as many tasks as it likes, and the timeline is unaffected.
+			// A task with two of these would be a task about two things, and
+			// the engine finds a field's link by (link type, record) and takes
+			// the oldest: the second row would be invisible to the field that
+			// is supposed to own it.
 			Key: crmTaskOnLinkKey, Label: "Task on", LabelAr: "مهمة على",
 			SourceTypeIDs: j(crmTaskTypeKey),
 			TargetTypeIDs: j(crmLeadTypeKey, crmAccountTypeKey, crmContactTypeKey, crmOpportunityTypeKey),
-			Cardinality:   many,
+			Cardinality:   models.PlatformCardinalityOne,
 		},
 		{
 			Key: "crm_call_on", Label: "Call on", LabelAr: "مكالمة على",
@@ -1499,11 +1654,12 @@ func crmSeedLinkTypes(tx *gorm.DB, ids map[string]uuid.UUID) error {
 			Cardinality: many,
 		},
 	}
-	// One more per link FIELD. The ones above are relationships the engine
-	// writes for itself — lead conversion, the activity timeline, hierarchy —
-	// and are not backed by any field; these are the ones a user sets by
-	// picking a record in a form. Cardinality is one: a field holds one
-	// target, and the engine counts outgoing links of the type to enforce it.
+	// One more per link FIELD. Most of the ones above are relationships the
+	// engine writes for itself — lead conversion, the activity timeline,
+	// hierarchy — with crm_task_on the exception that a field also names;
+	// these are the ones a user sets by picking a record in a form.
+	// Cardinality is one: a field holds one target, and the engine counts
+	// outgoing links of the type to enforce it.
 	for _, fl := range crmFieldLinkTypes() {
 		links = append(links, models.PlatformLinkType{
 			Key: fl.key, Label: fl.label, LabelAr: fl.labelAr,
@@ -1511,13 +1667,7 @@ func crmSeedLinkTypes(tx *gorm.DB, ids map[string]uuid.UUID) error {
 			Cardinality: models.PlatformCardinalityOne,
 		})
 	}
-	for i := range links {
-		links[i].ID = uuid.New()
-		if err := tx.Create(&links[i]).Error; err != nil {
-			return fmt.Errorf("create link type %q: %w", links[i].Key, err)
-		}
-	}
-	return nil
+	return links
 }
 
 // ── Roles ───────────────────────────────────────────────────────────────────

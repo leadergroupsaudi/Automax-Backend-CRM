@@ -1266,6 +1266,7 @@ var messages = map[string][2]string{
 	"platform_field_link_fixed":          {"This link was saved with the record and cannot be changed.", "تم حفظ هذا الربط مع السجل ولا يمكن تغييره."},
 	"platform_field_link_target_missing": {"The selected record was not found.", "لم يتم العثور على السجل المحدد."},
 	"platform_field_link_target_invalid": {"Choose another decision or directive. This one cannot be linked.", "اختر قرارًا أو توجيهًا آخر. لا يمكن ربط هذا السجل."},
+	"platform_field_link_parent_conflict": {"This record is already being filed under another record through this relationship. Choose that record here, or leave this empty.", "يجري بالفعل إدراج هذا السجل ضمن سجل آخر عبر هذه العلاقة. اختر ذلك السجل هنا أو اترك الحقل فارغًا."},
 	"platform_configuration_invalid":     {"This record type is misconfigured", "إعدادات نوع السجل غير صحيحة"},
 	"platform_record_types_retrieved":    {"Record types retrieved", "تم استرجاع أنواع السجلات"},
 	"platform_record_type_retrieved":     {"Record type retrieved", "تم استرجاع نوع السجل"},

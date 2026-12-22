@@ -977,7 +977,10 @@ func (s *platformRecordService) create(ctx context.Context, req *models.Platform
 	}
 	// A new record has no links yet, so nothing can be re-pointed: the
 	// removal list is empty by construction and is not carried further.
-	fieldLinks, _, err := platformFieldLinks(ctx, s.records, s.types, fields, rec, true, actor)
+	// The parent link is handed over because it is not saved yet: without it
+	// this pass cannot see that the record is already being tied to a record
+	// through the same relationship one of its fields names.
+	fieldLinks, _, err := platformFieldLinks(ctx, s.records, s.types, fields, rec, true, link, actor)
 	if err != nil {
 		return nil, err
 	}
@@ -1324,7 +1327,7 @@ func (s *platformRecordService) update(ctx context.Context, id uuid.UUID, req *m
 		if err := platformValidationError(guardErrs); err != nil {
 			return err
 		}
-		fieldLinks, staleLinks, err := platformFieldLinks(ctx, r, rt, fields, fresh, false, actor)
+		fieldLinks, staleLinks, err := platformFieldLinks(ctx, r, rt, fields, fresh, false, nil, actor)
 		if err != nil {
 			return err
 		}

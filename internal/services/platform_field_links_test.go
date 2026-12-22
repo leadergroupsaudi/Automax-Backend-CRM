@@ -2,6 +2,7 @@ package services
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/automax/backend/internal/models"
@@ -87,7 +88,7 @@ func TestLinkFieldWithRelinkIsRepointed(t *testing.T) {
 	actor := &models.User{ID: uuid.New()}
 
 	setLinkValue(src, first.String())
-	create, remove, err := platformFieldLinks(context.Background(), records, types, fields, src, true, actor)
+	create, remove, err := platformFieldLinks(context.Background(), records, types, fields, src, true, nil, actor)
 	if err != nil {
 		t.Fatalf("first save: %v", err)
 	}
@@ -106,7 +107,7 @@ func TestLinkFieldWithRelinkIsRepointed(t *testing.T) {
 	records.links[src.ID] = []models.PlatformRecordLink{existing}
 
 	setLinkValue(src, second.String())
-	create, remove, err = platformFieldLinks(context.Background(), records, types, fields, src, false, actor)
+	create, remove, err = platformFieldLinks(context.Background(), records, types, fields, src, false, nil, actor)
 	if err != nil {
 		t.Fatalf("re-point: %v", err)
 	}
@@ -129,7 +130,7 @@ func TestClearingARelinkFieldRemovesItsLink(t *testing.T) {
 	records.links[src.ID] = []models.PlatformRecordLink{existing}
 	src.Values = datatypes.JSON(`{"account":""}`)
 
-	create, remove, err := platformFieldLinks(context.Background(), records, types, fields, src, false, &models.User{ID: uuid.New()})
+	create, remove, err := platformFieldLinks(context.Background(), records, types, fields, src, false, nil, &models.User{ID: uuid.New()})
 	if err != nil {
 		t.Fatalf("clear: %v", err)
 	}
@@ -151,7 +152,7 @@ func TestLinkFieldWithoutRelinkIsStillFixed(t *testing.T) {
 	}}
 	setLinkValue(src, second.String())
 
-	create, remove, err := platformFieldLinks(context.Background(), records, types, fields, src, false, &models.User{ID: uuid.New()})
+	create, remove, err := platformFieldLinks(context.Background(), records, types, fields, src, false, nil, &models.User{ID: uuid.New()})
 	if err == nil {
 		t.Fatalf("re-pointing a fixed link was allowed: %d to create, %d to remove", len(create), len(remove))
 	}
@@ -169,11 +170,92 @@ func TestRelinkFieldUnchangedDoesNothing(t *testing.T) {
 	}}
 	setLinkValue(src, first.String())
 
-	create, remove, err := platformFieldLinks(context.Background(), records, types, fields, src, false, &models.User{ID: uuid.New()})
+	create, remove, err := platformFieldLinks(context.Background(), records, types, fields, src, false, nil, &models.User{ID: uuid.New()})
 	if err != nil {
 		t.Fatalf("unchanged save: %v", err)
 	}
 	if len(create) != 0 || len(remove) != 0 {
 		t.Errorf("unchanged save asked for %d create(s) and %d removal(s), want none", len(create), len(remove))
+	}
+}
+
+// pendingParentLink is the row a create is about to write for the parent it
+// was filed under: not saved yet, so nothing can read it back.
+func pendingParentLink(src *models.PlatformRecord, target uuid.UUID) *models.PlatformRecordLink {
+	return &models.PlatformRecordLink{
+		ID: uuid.New(), FromRecordID: src.ID, FromRecordTypeID: src.RecordTypeID,
+		ToRecordID: target, LinkTypeKey: "the_link",
+	}
+}
+
+// Filing a record under a parent through the same relationship one of its
+// fields names, and naming that same parent in the field, is one relationship
+// stated twice. It must produce ONE row: the parent link. Two rows would leave
+// the engine unable to tell which row the field owns — it takes the oldest,
+// which is the parent link, so the next edit of the field would re-point or
+// delete the record's parent link instead of its own.
+func TestCreateUnderAParentOfTheSameLinkTypeWritesOneRow(t *testing.T) {
+	records, types, fields, src, parent, _ := fieldLinkFixture(true)
+	actor := &models.User{ID: uuid.New()}
+
+	setLinkValue(src, parent.String())
+	create, remove, err := platformFieldLinks(context.Background(), records, types, fields, src, true, pendingParentLink(src, parent), actor)
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	if len(create) != 0 || len(remove) != 0 {
+		t.Fatalf("create adds %d link(s) and removes %d, want 0 and 0: the parent link already says this", len(create), len(remove))
+	}
+}
+
+// The same create, with the field naming a DIFFERENT record: two inputs of one
+// request that disagree about the same relationship. There is no saved link to
+// re-point, so the save is refused against the field rather than writing both.
+func TestCreateWhoseFieldContradictsTheParentLinkIsRefused(t *testing.T) {
+	records, types, fields, src, parent, other := fieldLinkFixture(true)
+	actor := &models.User{ID: uuid.New()}
+
+	setLinkValue(src, other.String())
+	create, remove, err := platformFieldLinks(context.Background(), records, types, fields, src, true, pendingParentLink(src, parent), actor)
+	if err == nil {
+		t.Fatalf("create was allowed, and would have written %d link(s) and removed %d", len(create), len(remove))
+	}
+	if !strings.Contains(err.Error(), "account") {
+		t.Errorf("the refusal does not name the field: %v", err)
+	}
+}
+
+// An empty field is not a disagreement. The parent link stands, and the record
+// saves.
+func TestCreateUnderAParentWithTheFieldLeftEmptyKeepsTheParentLink(t *testing.T) {
+	records, types, fields, src, parent, _ := fieldLinkFixture(true)
+	actor := &models.User{ID: uuid.New()}
+
+	src.Values = datatypes.JSON(`{}`)
+	create, remove, err := platformFieldLinks(context.Background(), records, types, fields, src, true, pendingParentLink(src, parent), actor)
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	if len(create) != 0 || len(remove) != 0 {
+		t.Fatalf("create adds %d link(s) and removes %d, want 0 and 0", len(create), len(remove))
+	}
+}
+
+// A parent link of an UNRELATED relationship must not block the field: the two
+// are different links and both rows belong.
+func TestCreateUnderAParentOfAnotherLinkTypeStillWritesTheFieldLink(t *testing.T) {
+	records, types, fields, src, parent, other := fieldLinkFixture(true)
+	actor := &models.User{ID: uuid.New()}
+
+	unrelated := pendingParentLink(src, parent)
+	unrelated.LinkTypeKey = "some_other_link"
+
+	setLinkValue(src, other.String())
+	create, _, err := platformFieldLinks(context.Background(), records, types, fields, src, true, unrelated, actor)
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	if len(create) != 1 || create[0].ToRecordID != other {
+		t.Fatalf("create adds %d link(s), want 1 to %s", len(create), other)
 	}
 }
