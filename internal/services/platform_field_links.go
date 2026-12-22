@@ -94,10 +94,31 @@ func platformFieldLinks(ctx context.Context, r repository.PlatformRecordReposito
 				break
 			}
 		}
+		// Is this row the record's FILING — the parent link written when the
+		// record was created under another one? A link type can be both a
+		// field's and a parent's (crm_task_on files a task under the account
+		// it is about; platform_directive_previous files a directive under
+		// the one it follows), and then the two are the same relationship
+		// stated two ways. The row cannot say which, so the record's own
+		// parent pointer is what tells them apart.
+		isFiling := current != nil && rec.ParentRecordID != nil &&
+			current.ToRecordID == *rec.ParentRecordID
+
 		if current != nil {
 			if raw == current.ToRecordID.String() {
 				// The field names the record the parent link already ties this
 				// one to. One row says it; writing a second would say it twice.
+				continue
+			}
+			if isFiling && raw == "" {
+				// An empty field is not an instruction to unfile the record.
+				// The create form leaves link fields blank, so a record filed
+				// under a parent through this relationship reaches its first
+				// edit with the field empty and the link set by the filing —
+				// and reading that as "the user cleared it" either deletes the
+				// record's parent link behind an unrelated edit, or, on a
+				// field that cannot be re-pointed, refuses every edit the
+				// record will ever have.
 				continue
 			}
 			if isNew {
@@ -154,6 +175,13 @@ func platformFieldLinks(ctx context.Context, r repository.PlatformRecordReposito
 		if err := ValidateLink(lt, rec, target, existing); err != nil {
 			errs[f.Key] = i18n.T(ctx, "platform_field_link_target_invalid")
 			continue
+		}
+		if isFiling {
+			// The field moved the relationship the record is filed under, so
+			// the filing moves with it. Leaving parent_record_id behind would
+			// put the record in one record's children tab while every reader
+			// that follows links — a timeline, a closure guard — saw another.
+			rec.ParentRecordID = &target.ID
 		}
 		out = append(out, &models.PlatformRecordLink{
 			ID:               uuid.New(),

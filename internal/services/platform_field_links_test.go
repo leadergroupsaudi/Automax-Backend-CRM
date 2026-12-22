@@ -259,3 +259,98 @@ func TestCreateUnderAParentOfAnotherLinkTypeStillWritesTheFieldLink(t *testing.T
 		t.Fatalf("create adds %d link(s), want 1 to %s", len(create), other)
 	}
 }
+
+// filedUnder is the record after a create that put it under a parent through
+// the same relationship one of its fields names: the link row exists, and the
+// record's own parent pointer names the same record.
+func filedUnder(src *models.PlatformRecord, parent uuid.UUID) models.PlatformRecordLink {
+	p := parent
+	src.ParentRecordID = &p
+	return models.PlatformRecordLink{
+		ID: uuid.New(), FromRecordID: src.ID, FromRecordTypeID: src.RecordTypeID,
+		ToRecordID: parent, LinkTypeKey: "the_link",
+	}
+}
+
+// The create form leaves link fields blank, so a record filed under a parent
+// reaches its first edit with the field empty and the link set by the filing.
+// Reading that as "the user cleared it" deleted the record's parent link
+// behind an edit that never touched the field — the record silently stopped
+// being its parent's child.
+func TestAnEmptyFieldDoesNotUnfileARecordFromItsParent(t *testing.T) {
+	records, types, fields, src, parent, _ := fieldLinkFixture(true)
+	actor := &models.User{ID: uuid.New()}
+	records.links[src.ID] = []models.PlatformRecordLink{filedUnder(src, parent)}
+
+	src.Values = datatypes.JSON(`{}`)
+	create, remove, err := platformFieldLinks(context.Background(), records, types, fields, src, false, nil, actor)
+	if err != nil {
+		t.Fatalf("save: %v", err)
+	}
+	if len(create) != 0 || len(remove) != 0 {
+		t.Fatalf("save adds %d link(s) and removes %d, want 0 and 0", len(create), len(remove))
+	}
+	if src.ParentRecordID == nil || *src.ParentRecordID != parent {
+		t.Errorf("the record was unfiled: parent is %v, want %s", src.ParentRecordID, parent)
+	}
+}
+
+// The same empty field on a link that may NOT be re-pointed used to refuse
+// every save the record would ever have: "this link cannot be changed", about
+// a link the user never set and an edit that never touched it.
+func TestAFixedFieldLeftEmptyDoesNotLockARecordThatIsFiledUnderAParent(t *testing.T) {
+	records, types, fields, src, parent, _ := fieldLinkFixture(false)
+	actor := &models.User{ID: uuid.New()}
+	records.links[src.ID] = []models.PlatformRecordLink{filedUnder(src, parent)}
+
+	src.Values = datatypes.JSON(`{}`)
+	if _, _, err := platformFieldLinks(context.Background(), records, types, fields, src, false, nil, actor); err != nil {
+		t.Fatalf("the record cannot be saved at all: %v", err)
+	}
+}
+
+// Moving the field moves the filing with it. The two are one relationship, so
+// leaving parent_record_id behind would put the record in one parent's
+// children tab while every reader that follows links saw the other.
+func TestRepointingTheFieldMovesTheFilingToo(t *testing.T) {
+	records, types, fields, src, parent, other := fieldLinkFixture(true)
+	actor := &models.User{ID: uuid.New()}
+	filing := filedUnder(src, parent)
+	records.links[src.ID] = []models.PlatformRecordLink{filing}
+
+	setLinkValue(src, other.String())
+	create, remove, err := platformFieldLinks(context.Background(), records, types, fields, src, false, nil, actor)
+	if err != nil {
+		t.Fatalf("re-point: %v", err)
+	}
+	if len(remove) != 1 || remove[0] != filing.ID {
+		t.Fatalf("re-point removes %v, want exactly the old link", remove)
+	}
+	if len(create) != 1 || create[0].ToRecordID != other {
+		t.Fatalf("re-point creates %d link(s), want 1 to %s", len(create), other)
+	}
+	if src.ParentRecordID == nil || *src.ParentRecordID != other {
+		t.Errorf("the filing stayed behind: parent is %v, want %s", src.ParentRecordID, other)
+	}
+}
+
+// A link that is NOT the record's filing is the field's own, and clearing it
+// still removes it — the behaviour the filing rule must not swallow.
+func TestClearingAFieldThatIsNotTheFilingStillRemovesItsLink(t *testing.T) {
+	records, types, fields, src, first, _ := fieldLinkFixture(true)
+	actor := &models.User{ID: uuid.New()}
+	existing := models.PlatformRecordLink{
+		ID: uuid.New(), FromRecordID: src.ID, FromRecordTypeID: src.RecordTypeID,
+		ToRecordID: first, LinkTypeKey: "the_link",
+	}
+	records.links[src.ID] = []models.PlatformRecordLink{existing}
+
+	src.Values = datatypes.JSON(`{}`)
+	create, remove, err := platformFieldLinks(context.Background(), records, types, fields, src, false, nil, actor)
+	if err != nil {
+		t.Fatalf("clear: %v", err)
+	}
+	if len(remove) != 1 || remove[0] != existing.ID || len(create) != 0 {
+		t.Fatalf("clear removes %v and creates %d, want the one link removed and none created", remove, len(create))
+	}
+}
