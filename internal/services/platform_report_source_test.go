@@ -1,0 +1,151 @@
+package services
+
+import (
+	"context"
+	"errors"
+	"testing"
+
+	"github.com/automax/backend/internal/models"
+	"github.com/automax/backend/internal/repository"
+	"github.com/automax/backend/pkg/constants"
+	"github.com/google/uuid"
+	"gorm.io/datatypes"
+)
+
+// Only the four batched name readers are used by row building; embedding the
+// interface means anything else panics rather than returning a quiet zero.
+type reportNameRepo struct {
+	repository.PlatformRecordRepository
+	users    map[uuid.UUID]string
+	bodies   map[uuid.UUID][2]string
+	states   map[uuid.UUID][2]string
+	subjects map[uuid.UUID][2]string
+}
+
+func (f *reportNameRepo) UserNames(context.Context, []uuid.UUID) (map[uuid.UUID]string, error) {
+	return f.users, nil
+}
+func (f *reportNameRepo) BodyNames(context.Context, []uuid.UUID) (map[uuid.UUID][2]string, error) {
+	return f.bodies, nil
+}
+func (f *reportNameRepo) StateNames(context.Context, []uuid.UUID) (map[uuid.UUID][2]string, error) {
+	return f.states, nil
+}
+func (f *reportNameRepo) SubjectsByID(context.Context, []uuid.UUID) (map[uuid.UUID][2]string, error) {
+	return f.subjects, nil
+}
+
+// A CRM type declares assigned_user_id and subject_en as its own fields -
+// that is how a type maps a field onto an engine column - but the engine
+// stores them in the COLUMN, not in values. Reading them out of values
+// returned nothing, so every reference, name and owner in the first export of
+// a record type came back empty.
+func TestRecordColumnsBeatFieldDefsOfTheSameKey(t *testing.T) {
+	owner, state := uuid.New(), uuid.New()
+	repo := &reportNameRepo{
+		users:  map[uuid.UUID]string{owner: "Layla Al Otaibi"},
+		states: map[uuid.UUID][2]string{state: {"Qualifying", "تأهيل"}},
+		bodies: map[uuid.UUID][2]string{}, subjects: map[uuid.UUID][2]string{},
+	}
+	s := &reportService{platformRecords: repo}
+
+	rec := models.PlatformRecord{
+		ID: uuid.New(), Reference: "LEAD-2026-00003", SubjectEn: "Faisal Nasser Al Harbi",
+		AssignedUserID: &owner, StateID: &state, CreatedByID: owner,
+		Values: datatypes.JSON(`{"lead_score":100}`),
+	}
+	fields := []models.PlatformFieldDef{
+		{Key: "subject_en", Kind: models.PlatformKindText},
+		{Key: "assigned_user_id", Kind: models.PlatformKindUser},
+		{Key: "lead_score", Kind: models.PlatformKindNumber},
+	}
+
+	rows, err := s.platformReportRows(context.Background(), []models.PlatformRecord{rec}, fields)
+	if err != nil {
+		t.Fatalf("build rows: %v", err)
+	}
+	row := rows[0]
+	if row["reference"] != "LEAD-2026-00003" {
+		t.Errorf("reference is %v, want the record's own column", row["reference"])
+	}
+	if row["subject_en"] != "Faisal Nasser Al Harbi" {
+		t.Errorf("subject_en is %v; a field def of the same key emptied the column", row["subject_en"])
+	}
+	if row["assigned_user_id"] != "Layla Al Otaibi" {
+		t.Errorf("assigned_user_id is %v, want the owner's name", row["assigned_user_id"])
+	}
+	if row["state_id"] != "Qualifying" {
+		t.Errorf("state_id is %v, want the state's name", row["state_id"])
+	}
+	if row["lead_score"] != float64(100) {
+		t.Errorf("lead_score is %v, want the stored value", row["lead_score"])
+	}
+}
+
+// A link column has to read as the record it points at. A UUID in a
+// spreadsheet cell is not a report.
+func TestLinkAndListValuesRenderAsTextSomeoneCanRead(t *testing.T) {
+	account := uuid.New()
+	subjects := map[uuid.UUID][2]string{account: {"ACC-00003", "Rawabi Holding"}}
+
+	got := platformReportValue(
+		models.PlatformFieldDef{Key: "account", Kind: models.PlatformKindLink},
+		account.String(), nil, nil, nil, subjects)
+	if got != "ACC-00003 - Rawabi Holding" {
+		t.Errorf("a link rendered as %v, want its reference and subject", got)
+	}
+
+	got = platformReportValue(
+		models.PlatformFieldDef{Key: "competitors", Kind: models.PlatformKindMultiSelect},
+		[]any{"acme", "globex"}, nil, nil, nil, nil)
+	if got != "acme, globex" {
+		t.Errorf("a list rendered as %v, want a readable list", got)
+	}
+}
+
+// Every reader of a report row - the preview table, the spreadsheet, the PDF -
+// looks a value up by its column's LABEL. Rows keyed by field name are rows of
+// empty cells.
+func TestRowsAreKeyedByTheColumnLabel(t *testing.T) {
+	rows := []map[string]interface{}{{"reference": "OPP-2026-00003", "weighted_value": 1080000}}
+	ctx := context.WithValue(context.Background(), constants.ContextKeys.REPORT_COLUMNS,
+		[]models.ColumnField{
+			{Field: "reference", Label: "Reference"},
+			{Field: "weighted_value", Label: "Weighted"},
+			{Field: "not_a_field", Label: "Missing"},
+		})
+
+	got := platformReportLabelled(ctx, rows)[0]
+	if got["Reference"] != "OPP-2026-00003" || got["Weighted"] != 1080000 {
+		t.Errorf("rows are not keyed by label: %v", got)
+	}
+	if _, present := got["Missing"]; !present {
+		t.Error("a column the type does not have vanished; it should appear empty")
+	}
+	if _, leaked := got["reference"]; leaked {
+		t.Errorf("the field key is still a key, so the row has two of everything: %v", got)
+	}
+}
+
+// A caller that named no columns gets the rows as they are, rather than
+// nothing at all.
+func TestRowsWithoutRequestedColumnsStayKeyedByField(t *testing.T) {
+	rows := []map[string]interface{}{{"reference": "OPP-2026-00003"}}
+	got := platformReportLabelled(context.Background(), rows)
+	if got[0]["reference"] != "OPP-2026-00003" {
+		t.Errorf("rows were emptied when no columns were requested: %v", got)
+	}
+}
+
+// With no platform source wired the engine is off, and a record type is simply
+// not a data source - reported as the caller's mistake, not a crash.
+func TestRecordTypesAreNotDataSourcesWhenTheEngineIsOff(t *testing.T) {
+	s := &reportService{}
+	_, _, err := s.platformQuery(context.Background(), "crm_lead", nil, nil, 1, 10)
+	if err == nil {
+		t.Fatal("a record type resolved with no platform source wired")
+	}
+	if !errors.Is(err, ErrUnsupportedDataSource) {
+		t.Errorf("got %v, want ErrUnsupportedDataSource", err)
+	}
+}

@@ -12,6 +12,7 @@ var ContextKeys = struct {
 	REPORT_DATA_SOURCE    contextKey
 	REPORT_TIMEZONE       contextKey
 	REPORT_ACCESS_SCOPE   contextKey
+	PLATFORM_REPORT_SCOPE contextKey
 	HOSTNAME              contextKey
 	PROTOCOL              contextKey
 	IP_ADDRESS            contextKey
@@ -36,15 +37,19 @@ var ContextKeys = struct {
 	REPORT_COLUMNS: "ReportColumns",
 	// REPORT_DATA_SOURCE holds the active data source string (e.g. "incidents",
 	// "users") so applyFilters can select the correct allowed-fields map.
-	REPORT_DATA_SOURCE: "ReportDataSource",
-	REPORT_TIMEZONE:      "ReportTimezone",
-	REPORT_ACCESS_SCOPE:  "ReportAccessScope",
-	HOSTNAME:           "hostname",
-	PROTOCOL:           "protocol",
-	IP_ADDRESS:         "ip_address",
-	USER_AGENT:         "user_agent",
-	UserID:             "user_id",
-	ActorID:            "actor_id",
+	REPORT_DATA_SOURCE:  "ReportDataSource",
+	REPORT_TIMEZONE:     "ReportTimezone",
+	REPORT_ACCESS_SCOPE: "ReportAccessScope",
+	// PLATFORM_REPORT_SCOPE holds a *models.PlatformRecordFilter carrying
+	// the caller's identity, permission codes and bodies. A report on a
+	// record type is refused without it: see ErrPlatformReportUnscoped.
+	PLATFORM_REPORT_SCOPE: "PlatformReportScope",
+	HOSTNAME:              "hostname",
+	PROTOCOL:              "protocol",
+	IP_ADDRESS:            "ip_address",
+	USER_AGENT:            "user_agent",
+	UserID:                "user_id",
+	ActorID:               "actor_id",
 
 	Email:     "email",
 	UserEmail: "user_email",

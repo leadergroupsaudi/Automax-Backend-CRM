@@ -34,3 +34,17 @@ func WithReportTimezone(ctx context.Context, timezone string) context.Context {
 func WithReportAccessScope(ctx context.Context, scope *models.ReportAccessScope) context.Context {
 	return context.WithValue(ctx, constants.ContextKeys.REPORT_ACCESS_SCOPE, scope)
 }
+
+// WithPlatformReportScope returns a derived context carrying the caller's
+// row-level visibility for a report on a record type. The scope is what the
+// register restricts itself by; a report query without one is refused rather
+// than run unrestricted, because a report is an export.
+func WithPlatformReportScope(ctx context.Context, scope *models.PlatformRecordFilter) context.Context {
+	return context.WithValue(ctx, constants.ContextKeys.PLATFORM_REPORT_SCOPE, scope)
+}
+
+// PlatformReportScope reads back what WithPlatformReportScope stored.
+func PlatformReportScope(ctx context.Context) *models.PlatformRecordFilter {
+	scope, _ := ctx.Value(constants.ContextKeys.PLATFORM_REPORT_SCOPE).(*models.PlatformRecordFilter)
+	return scope
+}

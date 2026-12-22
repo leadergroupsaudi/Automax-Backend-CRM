@@ -79,6 +79,15 @@ type PlatformRecordRepository interface {
 	// paged. It returns the page and the total across all pages. filter is
 	// not modified. An unknown filter.SortBy is an error.
 	List(ctx context.Context, filter *models.PlatformRecordFilter) ([]models.PlatformRecord, int64, error)
+	// ReportRecords is the register query asked a report's way: the same
+	// row-level visibility, but filtered and sorted by the builder's own
+	// operators over any field of the type, including those inside values.
+	// The scope is required - an unscoped report query is refused, not
+	// widened.
+	ReportRecords(ctx context.Context, rq PlatformReportQuery) ([]models.PlatformRecord, int64, error)
+	// SubjectsByID resolves record ids to [reference, subject], in one query,
+	// so a link column reads as the record it points at.
+	SubjectsByID(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID][2]string, error)
 	CreateLink(ctx context.Context, link *models.PlatformRecordLink) error
 	LinksFrom(ctx context.Context, recordID uuid.UUID) ([]models.PlatformRecordLink, error)
 	// DeleteLink removes one link row. Links carry no deleted_at, so this is

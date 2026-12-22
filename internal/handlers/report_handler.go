@@ -60,6 +60,44 @@ var incidentDataSources = map[string]bool{
 //
 // Returns the enriched filters and context. Super admins bypass all scoping
 // unless RESTRICT_ADMIN_SCOPE=true.
+// reportActorKey caches the loaded actor for the life of one request: the
+// scope and the platform scope both want it, and it costs a query with its
+// relations.
+const reportActorKey = "reportActor"
+
+// reportActor loads the caller with the relations a visibility scope is built
+// from. It returns nil when there is no usable caller, and every scope built
+// from nil is absent rather than permissive.
+func (h *ReportHandler) reportActor(c *fiber.Ctx) *models.User {
+	if cached, ok := c.Locals(reportActorKey).(*models.User); ok {
+		return cached
+	}
+	userID, ok := c.Locals(constants.ContextKeys.UserID).(uuid.UUID)
+	if !ok || h.userRepo == nil {
+		return nil
+	}
+	user, err := h.userRepo.FindByIDWithRelations(c.UserContext(), userID)
+	if err != nil || user == nil {
+		return nil
+	}
+	c.Locals(reportActorKey, user)
+	return user
+}
+
+// reportColumnFields reduces a saved report's stored columns to the
+// field-and-label pairs a query needs, in the stored order.
+//
+// It does not honour ReportColumnConfig.Visible: the builder never sets it, so
+// every stored column has it false, and filtering on it would drop every
+// column of every saved report.
+func reportColumnFields(columns []models.ReportColumnConfig) []models.ColumnField {
+	out := make([]models.ColumnField, 0, len(columns))
+	for _, col := range columns {
+		out = append(out, models.ColumnField{Field: col.Field, Label: col.Label, LabelAr: col.LabelAr})
+	}
+	return out
+}
+
 // reportQueryError turns a failure from a report query into a response. A data
 // source the server does not serve is the caller naming something that does not
 // exist, so it answers 400; everything else is ours and answers 500.
@@ -78,6 +116,17 @@ func (h *ReportHandler) injectReportScope(c *fiber.Ctx, ctx context.Context, dat
 	// it; two of them already had.
 	ctx = cstmContext.WithReportDataSource(ctx, dataSource)
 
+	// A record type is a data source too, and the register's row-level rules
+	// apply to a report on one exactly as they apply to the register. The
+	// scope is built by platformScopeFilter - the same function the register
+	// uses, not a second copy that could drift - and a report query without
+	// one is refused rather than run unrestricted.
+	if user := h.reportActor(c); user != nil {
+		scope := &models.PlatformRecordFilter{}
+		platformScopeFilter(scope, user)
+		ctx = cstmContext.WithPlatformReportScope(ctx, scope)
+	}
+
 	if !strings.EqualFold(strings.TrimSpace(os.Getenv("RESTRICT_REPORT_SCOPE")), "true") {
 		return filters, ctx
 	}
@@ -86,11 +135,11 @@ func (h *ReportHandler) injectReportScope(c *fiber.Ctx, ctx context.Context, dat
 	}
 
 	restrictAdminRole := strings.EqualFold(strings.TrimSpace(os.Getenv("RESTRICT_ADMIN_SCOPE")), "true")
-	userID := c.Locals(constants.ContextKeys.UserID).(uuid.UUID)
-	user, err := h.userRepo.FindByIDWithRelations(c.UserContext(), userID)
-	if err != nil || user == nil {
+	user := h.reportActor(c)
+	if user == nil {
 		return filters, ctx
 	}
+	userID := user.ID
 	if user.IsSuperAdmin || (!restrictAdminRole && user.HasRole("admin")) {
 		return filters, ctx
 	}
@@ -414,6 +463,10 @@ func (h *ReportHandler) ExecuteReport(c *fiber.Ctx) error {
 	}
 	scopedFilters, ctx := h.injectReportScope(c, c.UserContext(), report.DataSource, filters)
 	req.Filters = scopedFilters
+	// A saved report's columns have to reach the query the same way an ad-hoc
+	// one's do: rows come back keyed by column label, so a query that does not
+	// know the columns returns rows nothing can read.
+	ctx = cstmContext.WithReportColumns(ctx, reportColumnFields(report.Config.Columns))
 	result, err := h.service.ExecuteReport(ctx, id, &req, userID)
 	if err != nil {
 		return reportQueryError(c, err)

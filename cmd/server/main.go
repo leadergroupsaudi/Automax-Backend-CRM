@@ -252,7 +252,6 @@ func main() {
 		log.Println("KPI Documenta stub client (KPI_DOCUMENTA_ENABLED=false)")
 	}
 
-
 	var platformDocumentaClient storage.DocumentaClient
 	var platformFolderOption services.PlatformRecordOption
 	if cfg.PlatformDocumenta.Enabled {
@@ -518,12 +517,16 @@ func main() {
 	// Wire settings repo into user service to gate login token issuance on totp_enabled
 	userService.SetSettingsRepo(settingsRepo)
 
-
 	platformEscalationEventRepo := repository.NewPlatformEscalationEventRepository(db)
 	platformTimerRepo := repository.NewPlatformTimerRepository(db)
 	platformRecordRepo := repository.NewPlatformRecordRepository(db)
 	platformTypeRepo := repository.NewPlatformRecordTypeRepository(db)
 	platformSequenceRepo := repository.NewPlatformSequenceRepository(db)
+
+	// Every seeded record type becomes a report data source. This is the only
+	// registration: the report builder discovers types rather than being told
+	// about each one.
+	reportService.SetPlatformSource(platformRecordRepo, platformTypeRepo)
 
 	// platformFolderOption is nil unless Platform Documenta is enabled; the constructor
 	// skips a nil option, so the default deployment creates records with no
@@ -889,7 +892,6 @@ func main() {
 	queries.Get("/:id/attachments", authMiddleware.RequirePermission("queries:view"), incidentHandler.ListAttachments)
 	queries.Delete("/:id/attachments/:attachment_id", authMiddleware.RequirePermission("queries:update"), incidentHandler.DeleteAttachment)
 	queries.Get("/:id/revisions", authMiddleware.RequirePermission("queries:view"), incidentHandler.ListRevisions)
-
 
 	platformRecords := v1.Group("/platform-records", authMiddleware.Authenticate(), licenseMiddleware.RequireLicensedFeature(string(licensing.FeaturePlatformEngine)))
 	platformTypePermission := middleware.NewPlatformTypePermission(platformRecordRepo, platformTypeRepo)

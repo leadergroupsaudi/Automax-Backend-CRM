@@ -28,6 +28,11 @@ import (
 )
 
 type ReportService interface {
+	// SetPlatformSource makes every seeded record type a report data source.
+	// Called from the platform wiring block, which runs after this service is
+	// built; with it unset, a record type is not a data source.
+	SetPlatformSource(records repository.PlatformRecordRepository, types repository.PlatformRecordTypeRepository)
+
 	// Report CRUD
 	CreateReport(ctx context.Context, req *models.ReportCreateRequest, userID uuid.UUID) (*models.ReportResponse, error)
 	GetReport(ctx context.Context, id uuid.UUID, userID uuid.UUID) (*models.ReportResponse, error)
@@ -62,6 +67,12 @@ type reportService struct {
 	classificationRepo repository.ClassificationRepository
 	workflowRepo       repository.WorkflowRepository
 	queryHandlers      map[string]queryHandlerFn // ← single registry
+
+	// Set by SetPlatformSource when the metamodel engine is wired. Nil means
+	// record types are not data sources, which is the correct answer when the
+	// engine is switched off.
+	platformRecords repository.PlatformRecordRepository
+	platformTypes   repository.PlatformRecordTypeRepository
 }
 
 func NewReportService(
@@ -289,11 +300,13 @@ func (s *reportService) dispatchQuery(
 	sorting *models.ReportSortConfig,
 	page, limit int,
 ) ([]map[string]interface{}, int64, error) {
-	handler, ok := s.queryHandlers[dataSource]
-	if !ok {
-		return nil, 0, fmt.Errorf("%w: %q", ErrUnsupportedDataSource, dataSource)
+	if handler, ok := s.queryHandlers[dataSource]; ok {
+		return handler(ctx, filters, sorting, page, limit)
 	}
-	return handler(ctx, filters, sorting, page, limit)
+	// Not one of the hand-written sources, so ask the engine whether it names
+	// a record type. This is the whole of the registration: a type seeded
+	// tomorrow is reportable tomorrow, with no entry added here.
+	return s.platformQuery(ctx, dataSource, filters, sorting, page, limit)
 }
 
 // firstSorting extracts the first sort config or nil — used by every caller.
