@@ -266,13 +266,18 @@ func crmRepairFieldConfigWhenEnabled(db *gorm.DB, crmEnabled, engineEnabled bool
 	if n > 0 {
 		log.Printf("CRM: repaired the option source of %d dropdown field(s) (config.code -> config.lookup_category_code)", n)
 	}
-	created, wired, err := crmConvergeFieldLinkTypes(db)
-	if err != nil {
-		log.Printf("Warning: could not converge the CRM field link types: %v", err)
-		return
-	}
+	// The counts are reported before the error is, because each creation and
+	// each binding stands on its own: whatever got through is real work an
+	// operator should see named, not progress swallowed by the first failure.
+	created, wired, convergeErr := crmConvergeFieldLinkTypes(db)
 	if created > 0 || wired > 0 {
 		log.Printf("CRM: %d field link type(s) created, %d link field(s) bound to one", created, wired)
+	}
+	if convergeErr != nil {
+		// Not a return: the cardinality pass reads the link ROWS, not the
+		// bindings, so a binding that failed does not make it unsafe — and
+		// the next boot retries the bindings that were missed.
+		log.Printf("Warning: could not converge the CRM field link types: %v", convergeErr)
 	}
 	narrowed, err := crmConvergeLinkCardinality(db)
 	if err != nil {
@@ -527,7 +532,24 @@ func crmConvergeLinkCardinality(db *gorm.DB) (int, error) {
 			blocked[row.LinkTypeKey] = append(blocked[row.LinkTypeKey], row.FromRecordID)
 		}
 
+		// What each type says today. A type already narrowed has nothing to
+		// converge, and nothing to warn about either: its duplicates predate
+		// the rule and the engine has been living with them since. Warning
+		// about them on every boot would ask an operator to clear rows to
+		// unblock a change that already happened.
+		var current []models.PlatformLinkType
+		if err := tx.Where("key IN ?", keys).Find(&current).Error; err != nil {
+			return fmt.Errorf("read the cardinality of the CRM link types: %w", err)
+		}
+		already := map[string]bool{}
+		for _, lt := range current {
+			already[lt.Key] = lt.Cardinality == models.PlatformCardinalityOne
+		}
+
 		for _, key := range keys {
+			if already[key] {
+				continue
+			}
 			if ids := blocked[key]; len(ids) > 0 {
 				log.Printf("Warning: CRM: link type %q still allows more than one link per record, because %d record(s) already hold two or more of it: %s. A link field cannot own more than one link; remove the extra rows and restart.",
 					key, len(ids), strings.Join(ids, ", "))

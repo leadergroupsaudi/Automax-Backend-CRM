@@ -1,6 +1,9 @@
 package database
 
 import (
+	"bytes"
+	"log"
+	"strings"
 	"testing"
 	"time"
 
@@ -216,5 +219,37 @@ func TestConvergeIgnoresTheLinksOfASoftDeletedRecord(t *testing.T) {
 	}
 	if got := crmCardinalityOf(t, db, crmTaskOnLinkKey); got != models.PlatformCardinalityOne {
 		t.Errorf("%s is %q, want %q", crmTaskOnLinkKey, got, models.PlatformCardinalityOne)
+	}
+}
+
+// Duplicates under a type that is ALREADY one link per record are not this
+// repair's business: the rule they offend was adopted while they existed, and
+// nothing here will narrow a type that is already narrowed. Warning about them
+// would ask an operator, on every boot, to clear rows to unblock a change that
+// has already happened.
+func TestConvergeSaysNothingAboutDuplicatesUnderATypeAlreadyNarrowed(t *testing.T) {
+	db := crmCardinalityTestDB(t)
+	crmCardinalityFixture(t, db)
+	crmCrowdedTask(t, db, false)
+	if err := db.Model(&models.PlatformLinkType{}).
+		Where("key = ?", crmTaskOnLinkKey).
+		Update("cardinality", models.PlatformCardinalityOne).Error; err != nil {
+		t.Fatalf("narrow the link type by hand: %v", err)
+	}
+
+	var logged bytes.Buffer
+	previous := log.Writer()
+	log.SetOutput(&logged)
+	t.Cleanup(func() { log.SetOutput(previous) })
+
+	narrowed, err := crmConvergeLinkCardinality(db)
+	if err != nil {
+		t.Fatalf("converge: %v", err)
+	}
+	if narrowed != 0 {
+		t.Fatalf("narrowed %d link type(s), want 0 — nothing was left to narrow", narrowed)
+	}
+	if strings.Contains(logged.String(), crmTaskOnLinkKey) {
+		t.Errorf("the repair complained about a type it had nothing to do to: %s", logged.String())
 	}
 }
