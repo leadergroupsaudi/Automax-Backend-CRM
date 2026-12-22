@@ -276,9 +276,9 @@ func crmRepairFieldConfigWhenEnabled(db *gorm.DB, crmEnabled, engineEnabled bool
 }
 
 // crmConvergeFieldLinkTypes creates the link type behind each single-link
-// field and points the field at it, for a deployment seeded before either
-// existed. It returns how many link types it created and how many field
-// configurations it rewrote.
+// field and points the field at the link type its spec names, for a
+// deployment seeded before either existed. It returns how many link types it
+// created and how many field configurations it rewrote.
 //
 // A link FIELD without a link type stores a record id in the values bag and
 // nothing else: the picker works, the value displays, and platform_record_links
@@ -286,79 +286,138 @@ func crmRepairFieldConfigWhenEnabled(db *gorm.DB, crmEnabled, engineEnabled bool
 // related-records tab, a link-scoped formula) can see anything. Like the
 // option-source repair, nothing errors; the feature is simply absent.
 func crmConvergeFieldLinkTypes(db *gorm.DB) (int, int, error) {
-	created, wired := 0, 0
+	created, err := crmCreateFieldLinkTypes(db)
+	if err != nil {
+		return created, 0, err
+	}
+	wired, err := crmBindLinkFields(db)
+	return created, wired, err
+}
+
+// crmCreateFieldLinkTypes creates the link type behind each single-link field
+// that generates one. The relationships crmSeedLinkTypes declares by hand are
+// not created here: they belong to the seed, which runs first.
+func crmCreateFieldLinkTypes(db *gorm.DB) (int, error) {
+	created := 0
 	for _, fl := range crmFieldLinkTypes() {
 		var src, tgt models.PlatformRecordType
 		if err := db.Where("key = ?", fl.sourceTypeKey).First(&src).Error; err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
 				continue // the CRM seed has not run on this database
 			}
-			return created, wired, fmt.Errorf("find record type %q: %w", fl.sourceTypeKey, err)
+			return created, fmt.Errorf("find record type %q: %w", fl.sourceTypeKey, err)
 		}
 		if err := db.Where("key = ?", fl.targetTypeKey).First(&tgt).Error; err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
 				continue
 			}
-			return created, wired, fmt.Errorf("find record type %q: %w", fl.targetTypeKey, err)
+			return created, fmt.Errorf("find record type %q: %w", fl.targetTypeKey, err)
 		}
 
 		var n int64
 		if err := db.Model(&models.PlatformLinkType{}).Where("key = ?", fl.key).Count(&n).Error; err != nil {
-			return created, wired, fmt.Errorf("check link type %q: %w", fl.key, err)
+			return created, fmt.Errorf("check link type %q: %w", fl.key, err)
 		}
-		if n == 0 {
-			lt := models.PlatformLinkType{
-				ID: uuid.New(), Key: fl.key, Label: fl.label, LabelAr: fl.labelAr,
-				SourceTypeIDs: datatypes.JSON(fmt.Sprintf("[%q]", src.ID.String())),
-				TargetTypeIDs: datatypes.JSON(fmt.Sprintf("[%q]", tgt.ID.String())),
-				Cardinality:   models.PlatformCardinalityOne,
-			}
-			if err := db.Create(&lt).Error; err != nil {
-				return created, wired, fmt.Errorf("create link type %q: %w", fl.key, err)
-			}
-			created++
-		}
-
-		// The field is rewritten only when it names no link type at all. A
-		// field an administrator pointed somewhere else is theirs.
-		var def models.PlatformFieldDef
-		err := db.Where("record_type_id = ? AND key = ?", src.ID, crmFieldKeyOfLinkType(fl)).First(&def).Error
-		if errors.Is(err, gorm.ErrRecordNotFound) {
+		if n > 0 {
 			continue
 		}
-		if err != nil {
-			return created, wired, fmt.Errorf("find field %q on %q: %w", crmFieldKeyOfLinkType(fl), fl.sourceTypeKey, err)
+		lt := models.PlatformLinkType{
+			ID: uuid.New(), Key: fl.key, Label: fl.label, LabelAr: fl.labelAr,
+			SourceTypeIDs: datatypes.JSON(fmt.Sprintf("[%q]", src.ID.String())),
+			TargetTypeIDs: datatypes.JSON(fmt.Sprintf("[%q]", tgt.ID.String())),
+			Cardinality:   models.PlatformCardinalityOne,
 		}
-		var cfg map[string]any
-		if json.Unmarshal(def.Config, &cfg) != nil {
-			continue
+		if err := db.Create(&lt).Error; err != nil {
+			return created, fmt.Errorf("create link type %q: %w", fl.key, err)
 		}
-		if cfg == nil {
-			cfg = map[string]any{}
-		}
-		if key, ok := cfg["link_type_key"].(string); ok && strings.TrimSpace(key) != "" {
-			continue
-		}
-		cfg["link_type_key"] = fl.key
-		cfg["relink"] = true
-		out, err := json.Marshal(cfg)
-		if err != nil {
-			return created, wired, fmt.Errorf("re-encode the config of field %q: %w", def.Key, err)
-		}
-		if err := db.Model(&models.PlatformFieldDef{}).Where("id = ?", def.ID).
-			Update("config", datatypes.JSON(out)).Error; err != nil {
-			return created, wired, fmt.Errorf("rewrite the config of field %q: %w", def.Key, err)
-		}
-		wired++
+		created++
 	}
-	return created, wired, nil
+	return created, nil
 }
 
-// crmFieldKeyOfLinkType reads the field key back out of a generated link type
-// key. The two are built together by crmFieldLinkTypeKey, so this is its
-// inverse rather than a second convention.
-func crmFieldKeyOfLinkType(fl crmFieldLinkTypeSpec) string {
-	return strings.TrimPrefix(fl.key, "crm_f_"+strings.TrimPrefix(fl.sourceTypeKey, "crm_")+"_")
+// crmBindLinkFields writes the link type a link field's spec names onto the
+// stored field, for every single-link field — the ones whose link type is
+// generated from the field, and the polymorphic one that names a relationship
+// crmSeedLinkTypes declares. A seed that creates the fields binds them as it
+// writes them; this is the same binding for a database seeded earlier, and
+// the two read the configuration from crmWithFieldLinkType so they cannot
+// disagree about what a field should name.
+//
+// A field is rewritten only when it names no link type at all: one an
+// administrator pointed somewhere else is theirs. A field whose link type
+// does not exist is left alone too — binding it would name a relationship the
+// engine cannot find, and every save of that field would fail outright, which
+// is worse than the link going unrecorded.
+func crmBindLinkFields(db *gorm.DB) (int, error) {
+	wired := 0
+	for _, spec := range crmTypeSpecs() {
+		var rt models.PlatformRecordType
+		if err := db.Where("key = ?", spec.key).First(&rt).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				continue // the CRM seed has not run on this database
+			}
+			return wired, fmt.Errorf("find record type %q: %w", spec.key, err)
+		}
+		for _, f := range spec.fields {
+			if f.kind != models.PlatformKindLink {
+				continue
+			}
+			cfg := f.config
+			if cfg == "" {
+				cfg = `{}`
+			}
+			want, err := crmWithFieldLinkType(cfg, spec.key, f.key)
+			if err != nil {
+				return wired, fmt.Errorf("field %q on %q: %w", f.key, spec.key, err)
+			}
+			var wantCfg map[string]any
+			if err := json.Unmarshal([]byte(want), &wantCfg); err != nil {
+				return wired, fmt.Errorf("field %q on %q: configuration does not parse: %w", f.key, spec.key, err)
+			}
+			key, _ := wantCfg["link_type_key"].(string)
+			if strings.TrimSpace(key) == "" {
+				continue
+			}
+			var n int64
+			if err := db.Model(&models.PlatformLinkType{}).Where("key = ?", key).Count(&n).Error; err != nil {
+				return wired, fmt.Errorf("check link type %q: %w", key, err)
+			}
+			if n == 0 {
+				continue
+			}
+
+			var def models.PlatformFieldDef
+			err = db.Where("record_type_id = ? AND key = ?", rt.ID, f.key).First(&def).Error
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				continue
+			}
+			if err != nil {
+				return wired, fmt.Errorf("find field %q on %q: %w", f.key, spec.key, err)
+			}
+			var stored map[string]any
+			if json.Unmarshal(def.Config, &stored) != nil {
+				continue
+			}
+			if stored == nil {
+				stored = map[string]any{}
+			}
+			if named, ok := stored["link_type_key"].(string); ok && strings.TrimSpace(named) != "" {
+				continue
+			}
+			stored["link_type_key"] = key
+			stored["relink"] = true
+			out, err := json.Marshal(stored)
+			if err != nil {
+				return wired, fmt.Errorf("re-encode the config of field %q: %w", def.Key, err)
+			}
+			if err := db.Model(&models.PlatformFieldDef{}).Where("id = ?", def.ID).
+				Update("config", datatypes.JSON(out)).Error; err != nil {
+				return wired, fmt.Errorf("rewrite the config of field %q: %w", def.Key, err)
+			}
+			wired++
+		}
+	}
+	return wired, nil
 }
 
 // crmRepairFieldConfig is the body of the repair, separated so a test can run
