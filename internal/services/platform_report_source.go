@@ -457,9 +457,16 @@ func (s *reportService) platformDataSources(ctx context.Context) []models.DataSo
 		return nil
 	}
 
+	// No scope, no types. A missing scope means the caller could not be
+	// resolved, and the honest answer to "which types may you report on" is
+	// then none - not all of them, which is what skipping the filter would
+	// have said.
 	scope := cstmContext.PlatformReportScope(ctx)
+	if scope == nil {
+		return nil
+	}
 	var visible map[string]bool
-	if scope != nil && !scope.IsAdmin {
+	if !scope.IsAdmin {
 		visible = map[string]bool{}
 		for _, key := range models.PlatformTypeKeysFromPermissionCodes(scope.PermissionCodes, "view") {
 			visible[key] = true

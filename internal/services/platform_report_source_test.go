@@ -8,6 +8,7 @@ import (
 	"github.com/automax/backend/internal/models"
 	"github.com/automax/backend/internal/repository"
 	"github.com/automax/backend/pkg/constants"
+	cstmContext "github.com/automax/backend/pkg/context"
 	"github.com/google/uuid"
 	"gorm.io/datatypes"
 )
@@ -220,4 +221,63 @@ func TestOfferedColumnsHaveNoDuplicates(t *testing.T) {
 		}
 		seen[f.Field] = true
 	}
+}
+
+// A caller the server could not resolve may report on nothing. Listing every
+// type instead would hand an unidentified caller the shape of the whole
+// metamodel - every type key, every field label - which is the map, if not the
+// territory.
+func TestTheCatalogueOffersNoTypesWithoutAScope(t *testing.T) {
+	s := &reportService{platformTypes: &catalogueTypeRepo{}}
+	if got := s.platformDataSources(context.Background()); len(got) != 0 {
+		t.Fatalf("an unscoped caller was offered %d record type(s), want none", len(got))
+	}
+}
+
+// A non-admin is offered only the types their permission codes name.
+func TestTheCatalogueOffersOnlyTypesTheCallerCanView(t *testing.T) {
+	repo := &catalogueTypeRepo{types: []models.PlatformRecordType{
+		{ID: uuid.New(), Key: "crm_lead", Name: "Lead"},
+		{ID: uuid.New(), Key: "crm_account", Name: "Account"},
+		{ID: uuid.New(), Key: "crm_base", Name: "Base", IsAbstract: true},
+	}}
+	s := &reportService{platformTypes: repo}
+
+	ctx := cstmContext.WithPlatformReportScope(context.Background(), &models.PlatformRecordFilter{
+		PermissionCodes: []string{"platform:crm_lead:view"},
+	})
+	got := s.platformDataSources(ctx)
+	if len(got) != 1 || got[0].Name != "crm_lead" {
+		t.Fatalf("offered %v, want only crm_lead", platformSourceNames(got))
+	}
+
+	// An admin sees every concrete type, and never the abstract one.
+	ctx = cstmContext.WithPlatformReportScope(context.Background(), &models.PlatformRecordFilter{IsAdmin: true})
+	got = s.platformDataSources(ctx)
+	if len(got) != 2 {
+		t.Fatalf("an admin was offered %v, want both concrete types and no abstract one", platformSourceNames(got))
+	}
+}
+
+func platformSourceNames(sources []models.DataSourceInfo) []string {
+	out := make([]string, 0, len(sources))
+	for _, s := range sources {
+		out = append(out, s.Name)
+	}
+	return out
+}
+
+type catalogueTypeRepo struct {
+	repository.PlatformRecordTypeRepository
+	types []models.PlatformRecordType
+}
+
+func (f *catalogueTypeRepo) List(context.Context) ([]models.PlatformRecordType, error) {
+	return f.types, nil
+}
+func (f *catalogueTypeRepo) Ancestors(context.Context, *models.PlatformRecordType) ([]models.PlatformRecordType, error) {
+	return nil, nil
+}
+func (f *catalogueTypeRepo) FieldDefs(context.Context, []uuid.UUID) ([]models.PlatformFieldDef, error) {
+	return nil, nil
 }
