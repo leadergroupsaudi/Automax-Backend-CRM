@@ -57,17 +57,38 @@ func TestCRMFieldConfigIsValidJSON(t *testing.T) {
 				t.Errorf("type %q field %q: config is not JSON: %s", spec.key, f.key, f.config)
 				continue
 			}
-			if f.kind != models.PlatformKindDropdown {
+			if f.kind != models.PlatformKindDropdown && f.kind != models.PlatformKindMultiSelect {
 				continue
 			}
+			// A dropdown draws its choices from EXACTLY ONE place: a fixed
+			// list in config.options, or a lookup category named by
+			// config.option_source + config.code. Declaring both is the
+			// engine's §7.3 conflict, which the form reports as a defect;
+			// declaring neither renders an empty picker that reads as
+			// "nothing to choose" rather than "this field is broken".
 			var cfg struct {
 				Options []struct {
 					Value string `json:"value"`
 					Label string `json:"label"`
 				} `json:"options"`
+				OptionSource string `json:"option_source"`
+				Code         string `json:"code"`
 			}
-			if err := json.Unmarshal([]byte(f.config), &cfg); err != nil || len(cfg.Options) == 0 {
-				t.Errorf("type %q field %q is a dropdown with no usable options: %s", spec.key, f.key, f.config)
+			if err := json.Unmarshal([]byte(f.config), &cfg); err != nil {
+				t.Errorf("type %q field %q: config does not parse: %s", spec.key, f.key, f.config)
+				continue
+			}
+			fixed, sourced := len(cfg.Options) > 0, cfg.OptionSource != ""
+			switch {
+			case fixed && sourced:
+				t.Errorf("type %q field %q declares both a fixed list and an option source: %s",
+					spec.key, f.key, f.config)
+			case !fixed && !sourced:
+				t.Errorf("type %q field %q is a dropdown with no usable options: %s",
+					spec.key, f.key, f.config)
+			case sourced && cfg.Code == "":
+				t.Errorf("type %q field %q names an option source but no category code: %s",
+					spec.key, f.key, f.config)
 			}
 			for _, o := range cfg.Options {
 				if o.Value == "" || o.Label == "" {
@@ -78,9 +99,59 @@ func TestCRMFieldConfigIsValidJSON(t *testing.T) {
 	}
 }
 
-// The capabilities column is a list of {key, config} objects, NOT a list of
-// names. A bare list of names is valid JSON, seeds without complaint and is
-// then refused by the capability registry at runtime.
+// Every option source a dropdown names must be a category this seed creates,
+// or the field renders the engine's "that list does not exist" notice.
+func TestEveryOptionSourceIsSeeded(t *testing.T) {
+	seeded := map[string]bool{}
+	for _, l := range crmLookupSpecs() {
+		seeded[l.code] = true
+	}
+	for _, spec := range crmTypeSpecs() {
+		for _, f := range spec.fields {
+			if f.config == "" {
+				continue
+			}
+			var cfg struct {
+				OptionSource string `json:"option_source"`
+				Code         string `json:"code"`
+			}
+			if json.Unmarshal([]byte(f.config), &cfg) != nil || cfg.OptionSource == "" {
+				continue
+			}
+			if !seeded[cfg.Code] {
+				t.Errorf("type %q field %q draws on lookup category %q, which crmLookupSpecs does not create",
+					spec.key, f.key, cfg.Code)
+			}
+		}
+	}
+}
+
+// Every link field must point at a record type this seed creates. A link whose
+// target_type_key names nothing resolves to no picker at all.
+func TestEveryLinkTargetIsSeeded(t *testing.T) {
+	seeded := map[string]bool{}
+	for _, spec := range crmTypeSpecs() {
+		seeded[spec.key] = true
+	}
+	for _, spec := range crmTypeSpecs() {
+		for _, f := range spec.fields {
+			if f.config == "" {
+				continue
+			}
+			var cfg struct {
+				Target string `json:"target_type_key"`
+			}
+			if json.Unmarshal([]byte(f.config), &cfg) != nil || cfg.Target == "" {
+				continue
+			}
+			if !seeded[cfg.Target] {
+				t.Errorf("type %q field %q links to record type %q, which this seed does not create",
+					spec.key, f.key, cfg.Target)
+			}
+		}
+	}
+}
+
 func TestCRMCapabilitiesUseTheKeyConfigShape(t *testing.T) {
 	for _, spec := range crmTypeSpecs() {
 		if spec.capabilities == "" {
@@ -223,13 +294,24 @@ func TestCRMFieldsAreNeverConditionalWithoutARule(t *testing.T) {
 // Every type the CRM seeds must get a workflow. A type with none has no state,
 // so no stage gate on it can ever fire and no pipeline can show it.
 func TestEveryCRMTypeHasAWorkflow(t *testing.T) {
+	// Only the types the matrix gives a Workflow state field: Lead, Opportunity,
+	// Task, Meeting and Campaign. Account, Contact, Call Log, Competitor,
+	// Territory and Sales Team have no lifecycle in the matrix, and inventing
+	// one for them would put a stage picker on a form that has no stages.
+	wantWorkflow := map[string]bool{
+		crmLeadTypeKey: true, crmOpportunityTypeKey: true, crmTaskTypeKey: true,
+		crmMeetingTypeKey: true, crmCampaignTypeKey: true,
+	}
 	bound := map[string]bool{}
 	for _, wf := range crmWorkflowSpecs() {
 		bound[wf.typeKey] = true
 	}
 	for _, spec := range crmTypeSpecs() {
-		if !bound[spec.key] {
-			t.Errorf("record type %q has no workflow", spec.key)
+		if wantWorkflow[spec.key] && !bound[spec.key] {
+			t.Errorf("record type %q has a lifecycle in the matrix but no workflow", spec.key)
+		}
+		if !wantWorkflow[spec.key] && bound[spec.key] {
+			t.Errorf("record type %q has a workflow the matrix does not give it", spec.key)
 		}
 	}
 }

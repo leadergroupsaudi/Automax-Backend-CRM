@@ -10,50 +10,116 @@ import (
 	"gorm.io/gorm"
 )
 
-// The CRM MVP 0 configuration: Lead, Account, Contact, Deal and Task as record
-// types on the platform engine, with their fields, typed links and workflows.
+// The FoxCRM MVP 0 configuration: the eleven record types of the field matrix,
+// with their fields, lists, typed links and workflows.
+//
+// GENERATED FROM testdata/foxcrm_field_matrix.csv. The matrix is the signed-off
+// specification — 298 rows, 261 of them MVP 0 — and it is in the repository so
+// the configuration can be checked against it. seed_crm_matrix_test.go fails
+// if the two drift in either direction, so "the fields are all there" is a
+// test result rather than a claim.
 //
 // EVERY LINE OF THIS FILE IS CONFIGURATION, NOT SCHEMA. Nothing here adds a
-// database column or a migration: the five types are rows in
-// platform_record_types, their fields are rows in platform_field_defs, and
-// their values live in the platform_records values jsonb. That is the whole
-// claim the CRM proposal rests on, and it is why an administrator can reshape
-// any of this in the visual type designer afterwards without a release.
+// database column or a migration: the types are rows in platform_record_types,
+// their fields are rows in platform_field_defs, and their values live in the
+// platform_records values jsonb. That is the whole claim the CRM proposal
+// rests on, and it is why an administrator can reshape any of this in the
+// visual type designer afterwards without a release.
 //
 // WHY A SEED AND NOT THE DESIGNER. The designer is how a CLIENT changes their
 // own configuration. It is not how a PRODUCT ships a baseline: a type built by
 // hand lives in one database, cannot be reproduced on the next install, and
-// cannot be covered by a test. This file is the baseline; the designer is what
-// happens to it afterwards.
+// cannot be covered by a test.
 //
-// The field set is taken from the CRM 2.0 feature list's 41 MVP 0 rows, every
-// one of which is marked "Automax config". Where that list names a field it is
-// used verbatim: account type prospect/customer/partner, contact role
-// decision-maker/influencer, preferred channel, parent/child accounts through
-// typed links, deal value/close date/probability, deal type
-// new/upsell/cross-sell/renewal, competitor, a win/loss reason required on the
-// closing transition, and a disqualify reason required to disqualify a lead.
+// WHAT THE MATRIX ASKS FOR AND THE ENGINE CANNOT YET DO. Three things, carried
+// in each field's help text rather than dropped silently, because a
+// requirement that disappears quietly is a requirement nobody fixes:
 //
-// ASSUMPTION, STATED BECAUSE IT IS NOT YET CHECKED. The CRM 1.0 estate has to
-// land in these objects one day, and the proposal is explicit that designing
-// Account and Deal without a 1.0 data sample in front of you is how migration
-// becomes impossible later. No such sample was available when this was
-// written. The shape below follows the feature list; it should be held against
-// real 1.0 data before MVP 1 commits to it.
+//   - DEFAULT VALUES (33 rows: Creator, Saudi Arabia, Today, SAR, Prospect,
+//     Medium…). PlatformFieldDef has nowhere to put one and nothing applies it
+//     on create. Lookup-backed dropdowns get as far as LookupValue.IsDefault,
+//     which this seed sets; the rest need engine work.
+//   - UNIQUENESS AND DUPLICATE DETECTION (12 rows, and the whole of FRD §30).
+//     There is no unique constraint on a field def, and §30's fuzzy matching
+//     and merge flow is a feature in its own right.
+//   - FORMULA FIELDS (17 rows). The engine has Formula and RecomputeOn, but
+//     neither the expression language nor the roll-up triggers are settled, so
+//     each derived field carries the matrix's own wording as its formula: the
+//     specification of the field, not running code. They compute nothing yet.
+//
+// HOW THE MATRIX MAPS ONTO THE ENGINE'S OWN COLUMNS. The engine stores a
+// record's title in subject_en/subject_ar, and its search, follow-up tracker,
+// due-warning and assignment-notice features read assigned_user_id and
+// due_date. Those are columns on platform_records, not entries in the values
+// bag. So the matrix's per-type names for them are configured as OVERRIDES of
+// the inherited field — Opportunity's "Sales Owner" is assigned_user_id with
+// that label — and each one records its matrix name in matrixKey so the
+// conformance test, and anyone writing the Frappe migration, can see the
+// mapping. The matrix's Auto-number rows are the type's reference pattern and
+// its Workflow state rows are its workflow; neither is a field.
+//
+// ASSUMPTION, STATED BECAUSE IT IS NOT YET CHECKED. The matrix's Notes column
+// marks fourteen Frappe columns "confirm still used" or "meaning to confirm".
+// They are configured as the matrix describes them. They should be held
+// against real 1.0 data before MVP 1 commits to them.
+
+// ── Generated from internal/database/testdata/foxcrm_field_matrix.csv ──────
+// Do not hand-edit a field here without editing the matrix row it came from:
+// TestSeedMatchesTheFieldMatrix compares the two and fails on any drift.
 
 const (
 	crmSeedStepKey = "crm_mvp0_types"
 
-	crmBaseTypeKey    = "crm_base"
-	crmLeadTypeKey    = "crm_lead"
-	crmAccountTypeKey = "crm_account"
-	crmContactTypeKey = "crm_contact"
-	crmDealTypeKey    = "crm_deal"
-	crmTaskTypeKey    = "crm_task"
+	crmBaseTypeKey        = "crm_base"
+	crmLeadTypeKey        = "crm_lead"
+	crmAccountTypeKey     = "crm_account"
+	crmContactTypeKey     = "crm_contact"
+	crmOpportunityTypeKey = "crm_opportunity"
+	crmTaskTypeKey        = "crm_task"
+	crmCallLogTypeKey     = "crm_call_log"
+	crmMeetingTypeKey     = "crm_meeting"
+	crmCampaignTypeKey    = "crm_campaign"
+	crmCompetitorTypeKey  = "crm_competitor"
+	crmTerritoryTypeKey   = "crm_territory"
+	crmSalesTeamTypeKey   = "crm_sales_team"
 
 	crmSalesRoleCode        = "crm_sales"
 	crmSalesManagerRoleCode = "crm_sales_manager"
 )
+
+// crmLookupSpecs are the lists the matrix's "… list" dropdowns draw from.
+// An empty one is deliberate: those are the Frappe columns whose distinct
+// values are only known once the 1.0 data is in front of us, so the category
+// exists and an administrator fills it rather than the field being broken.
+type crmLookupSpec struct {
+	code, name, nameAr string
+	values             [][2]string
+	defaultCode        string
+}
+
+func crmLookupSpecs() []crmLookupSpec {
+	return []crmLookupSpec{
+		{code: "crm_industry", name: "Industry", nameAr: "القطاع",
+			values: [][2]string{{"technology", "Technology"}, {"government", "Government"}, {"healthcare", "Healthcare"}, {"education", "Education"}, {"construction", "Construction"}, {"oil_gas", "Oil and gas"}, {"finance", "Finance"}, {"retail", "Retail"}, {"logistics", "Logistics"}, {"manufacturing", "Manufacturing"}, {"telecom", "Telecom"}, {"other", "Other"}}},
+		{code: "crm_lead_source", name: "Lead source", nameAr: "مصدر العميل المحتمل",
+			values: [][2]string{{"web_form", "Web form"}, {"inbound_call", "Inbound call"}, {"whatsapp", "WhatsApp"}, {"email", "Email"}, {"exhibition", "Exhibition"}, {"referral", "Referral"}, {"partner", "Partner"}, {"campaign", "Campaign"}, {"outbound", "Outbound"}, {"other", "Other"}}},
+		{code: "crm_customer_segment", name: "Customer segment", nameAr: "شريحة العميل",
+			values: [][2]string{{"enterprise", "Enterprise"}, {"mid_market", "Mid-market"}, {"smb", "Small business"}, {"government", "Government"}, {"semi_government", "Semi-government"}}},
+		{code: "crm_lost_reason", name: "Lost reason", nameAr: "سبب الخسارة",
+			values: [][2]string{{"price", "Price"}, {"competitor", "Lost to a competitor"}, {"no_budget", "No budget"}, {"no_decision", "No decision taken"}, {"timing", "Timing"}, {"requirement_fit", "Requirement not met"}, {"no_response", "No response"}, {"other", "Other"}}},
+		{code: "crm_country", name: "Country", nameAr: "الدولة", defaultCode: "sa",
+			values: [][2]string{{"sa", "Saudi Arabia"}, {"ae", "United Arab Emirates"}, {"kw", "Kuwait"}, {"qa", "Qatar"}, {"bh", "Bahrain"}, {"om", "Oman"}, {"eg", "Egypt"}, {"jo", "Jordan"}, {"other", "Other"}}},
+		{code: "crm_product", name: "Product or service", nameAr: "المنتج أو الخدمة", values: nil},
+		{code: "crm_inquiry_type", name: "Inquiry type", nameAr: "نوع الاستفسار", values: nil},
+		{code: "crm_product_plan", name: "Product plan", nameAr: "خطة المنتج", values: nil},
+		{code: "crm_price_slab", name: "Price slab", nameAr: "شريحة السعر", values: nil},
+		{code: "crm_billing_type", name: "Billing type", nameAr: "نوع الفوترة", values: nil},
+		{code: "crm_business_unit", name: "Business unit", nameAr: "وحدة الأعمال", values: nil},
+		{code: "crm_department", name: "Department", nameAr: "الإدارة", values: nil},
+		{code: "crm_guarantee_basis", name: "Guarantee basis", nameAr: "أساس الضمان", values: nil},
+		{code: "crm_involvement_type", name: "Involvement type", nameAr: "نوع المشاركة", values: nil},
+	}
+}
 
 // seedCRMWhenEnabled is the gate Seed applies.
 //
@@ -97,11 +163,17 @@ func seedCRM(db *gorm.DB) {
 		log.Printf("Warning: CRM seed failed and was rolled back: %v", err)
 		return
 	}
-	log.Printf("CRM seed applied: %s, %s, %s, %s and %s record types",
-		crmLeadTypeKey, crmAccountTypeKey, crmContactTypeKey, crmDealTypeKey, crmTaskTypeKey)
+	log.Printf("CRM seed applied: %d record types from the FoxCRM field matrix", len(crmTypeSpecs()))
 }
 
 func crmSeedTx(tx *gorm.DB) error {
+	// Lists first: a dropdown that names a category the database does not
+	// have renders as "the list this field draws its choices from does not
+	// exist", which looks like a bug rather than a seed ordering mistake.
+	if err := crmSeedLookups(tx); err != nil {
+		return err
+	}
+
 	base, err := crmSeedBaseType(tx)
 	if err != nil {
 		return err
@@ -131,6 +203,46 @@ func crmSeedTx(tx *gorm.DB) error {
 	}
 
 	return tx.Create(&models.PlatformSeedStep{Key: crmSeedStepKey}).Error
+}
+
+// ── Lists ───────────────────────────────────────────────────────────────────
+
+// crmSeedLookups creates the lookup categories the matrix's "… list" dropdowns
+// draw from, and the starter values for the five the FRD actually names.
+//
+// A category is created only when it is absent, and its values only when the
+// category was absent: a deployment that has edited its own industry list must
+// not have this seed push rows back into it on the next boot.
+func crmSeedLookups(tx *gorm.DB) error {
+	for _, spec := range crmLookupSpecs() {
+		var existing int64
+		if err := tx.Model(&models.LookupCategory{}).
+			Where("code = ?", spec.code).Count(&existing).Error; err != nil {
+			return fmt.Errorf("count lookup category %q: %w", spec.code, err)
+		}
+		if existing > 0 {
+			continue
+		}
+		cat := models.LookupCategory{
+			ID: uuid.New(), Code: spec.code, Name: spec.name, NameAr: spec.nameAr,
+			// Not IsSystem: these are the client's lists to edit. The seed
+			// only gives them a first set of values to work from.
+			IsActive: true, FieldType: "select",
+		}
+		if err := tx.Create(&cat).Error; err != nil {
+			return fmt.Errorf("create lookup category %q: %w", spec.code, err)
+		}
+		for i, v := range spec.values {
+			val := models.LookupValue{
+				ID: uuid.New(), CategoryID: cat.ID, Code: v[0], Name: v[1], NameAr: v[1],
+				SortOrder: i + 1, IsActive: true, IsDefault: v[0] == spec.defaultCode,
+			}
+			if err := tx.Create(&val).Error; err != nil {
+				return fmt.Errorf("create lookup value %q of %q: %w", v[0], spec.code, err)
+			}
+		}
+	}
+	return nil
 }
 
 // ── The abstract base ───────────────────────────────────────────────────────
@@ -227,8 +339,24 @@ func crmBaseFieldDefs(typeID uuid.UUID) []models.PlatformFieldDef {
 type crmFieldSpec struct {
 	key, label, labelAr, kind string
 	required                  string
-	config                    string // JSON; empty means {}
-	help                      string
+	// provenance empty means models.PlatformProvenanceUser: a field the
+	// salesperson fills. "auto" is the engine's, "derived" is a formula.
+	provenance string
+	config     string // JSON; empty means {}
+	// formula is the matrix's own wording for a Formula row. The engine
+	// recomputes a derived field from this and from recompute_on; neither the
+	// expression language nor the roll-up triggers are settled, so it is
+	// carried as the specification of the field rather than as running code.
+	formula string
+	help    string
+	// arUntranslated marks a label whose Arabic is the English wording
+	// because no Arabic has been signed off. The engine has a column for it,
+	// and a guessed Arabic label is worse than a visible English one.
+	arUntranslated bool
+	// matrixKey is set when this field overrides an inherited engine column:
+	// it records the name the matrix gives it, e.g. Opportunity's
+	// "sales_owner" stored in assigned_user_id. The conformance test reads it.
+	matrixKey string
 }
 
 type crmTypeSpec struct {
@@ -256,123 +384,347 @@ func crmDropdown(pairs ...[2]string) string {
 	return out + `]}`
 }
 
+// crmLinkTo points a link field at one record type.
+func crmLinkTo(typeKey string) string {
+	return fmt.Sprintf(`{"target_type_key":%q}`, typeKey)
+}
+
+// crmFromList points a dropdown at a lookup category instead of a fixed list.
+// The engine refuses a field that declares both, so this never sets options.
+func crmFromList(code string) string {
+	return fmt.Sprintf(`{"option_source":"lookup_category","code":%q}`, code)
+}
+
 func crmTypeSpecs() []crmTypeSpec {
-	req := models.PlatformRequiredAlways
-	never := models.PlatformRequiredNever
+	req, never := models.PlatformRequiredAlways, models.PlatformRequiredNever
+	auto, derived := models.PlatformProvenanceAuto, models.PlatformProvenanceDerived
 	text, long := models.PlatformKindText, models.PlatformKindLongText
-	drop, num := models.PlatformKindDropdown, models.PlatformKindNumber
-	pct, date := models.PlatformKindPercent, models.PlatformKindDate
+	drop, multiSel := models.PlatformKindDropdown, models.PlatformKindMultiSelect
+	num, pct, yesno := models.PlatformKindNumber, models.PlatformKindPercent, models.PlatformKindYesNo
+	date, dateTime := models.PlatformKindDate, models.PlatformKindDateTime
 	email, phone, url := models.PlatformKindEmail, models.PlatformKindPhone, models.PlatformKindURL
+	link, multiLink := models.PlatformKindLink, models.PlatformKindMultiLink
+	user, multiUser := models.PlatformKindUser, models.PlatformKindMultiUser
+	file := models.PlatformKindFile
+	_ = multiUser
 
 	return []crmTypeSpec{
 		{
 			key: crmLeadTypeKey, name: "Lead", nameAr: "عميل محتمل", icon: "user-plus",
-			prefix: "LEAD", pattern: "LEAD-YYYY-NNNN",
+			prefix: "LEAD", pattern: "LEAD-YYYY-NNNNN",
+			capabilities: `[{"key":"due_warning","config":{"days":[3,1]}}]`,
 			fields: []crmFieldSpec{
-				{key: "company_name", label: "Company", labelAr: "الشركة", kind: text, required: req},
-				{key: "contact_name", label: "Contact name", labelAr: "اسم جهة الاتصال", kind: text, required: req},
-				{key: "job_title", label: "Job title", labelAr: "المسمى الوظيفي", kind: text, required: never},
-				{key: "mobile", label: "Mobile", labelAr: "الجوال", kind: phone, required: req},
-				{key: "email", label: "Email", labelAr: "البريد الإلكتروني", kind: email, required: never},
-				{key: "lead_source", label: "Lead source", labelAr: "مصدر العميل المحتمل", kind: drop, required: req,
-					config: crmDropdown(
-						[2]string{"web_form", "Web form"}, [2]string{"inbound_call", "Inbound call"},
-						[2]string{"whatsapp", "WhatsApp"}, [2]string{"email", "Email"},
-						[2]string{"campaign", "Campaign"}, [2]string{"referral", "Referral"},
-						[2]string{"event", "Event"}, [2]string{"partner", "Partner"},
-						[2]string{"other", "Other"}),
-					help: "Where the lead came from. UTM capture lands on this field in MVP 2."},
-				{key: "industry", label: "Industry", labelAr: "القطاع", kind: text, required: never},
-				{key: "estimated_value", label: "Estimated value", labelAr: "القيمة التقديرية", kind: num, required: never},
-				// Required on the DISQUALIFY transition, not on the form: the
-				// feature list's "disqualify reason required" row. A field
-				// required at a state is the engine's stage gate, and the
-				// transition declares it, so it is `never` here.
-				{key: "disqualify_reason", label: "Disqualify reason", labelAr: "سبب الاستبعاد", kind: long, required: never},
-				{key: "notes", label: "Notes", labelAr: "ملاحظات", kind: long, required: never},
+				{key: "salutation", label: "Salutation", labelAr: "اللقب", kind: drop, required: never, config: crmDropdown([2]string{"mr", "Mr"}, [2]string{"ms", "Ms"}, [2]string{"dr", "Dr"}, [2]string{"eng", "Eng."})},
+				{key: "first_name_en", label: "First Name (EN)", labelAr: "الاسم الأول", kind: text, required: req},
+				{key: "middle_name", label: "Middle Name", labelAr: "الاسم الأوسط", kind: text, required: never},
+				{key: "last_name_en", label: "Last Name (EN)", labelAr: "اسم العائلة", kind: text, required: never},
+				{key: "subject_ar", label: "Full Name (AR)", labelAr: "Full Name (AR)", kind: text, required: never, arUntranslated: true, matrixKey: "full_name_ar"},
+				{key: "subject_en", label: "Lead Name", labelAr: "Lead Name", kind: text, required: never, provenance: derived, formula: "First + Middle + Last", arUntranslated: true, matrixKey: "lead_name"},
+				{key: "organization_name", label: "Organization Name", labelAr: "اسم المنشأة", kind: text, required: req, help: "Organization + Contact (not enforced by the engine yet). Free text until conversion creates or links the Account"},
+				{key: "account", label: "Existing Account", labelAr: "حساب قائم", kind: link, required: never, config: crmLinkTo(crmAccountTypeKey), help: "Set for existing-customer leads (upsell, renewal, referral)"},
+				{key: "designation", label: "Designation", labelAr: "المسمى الوظيفي", kind: text, required: never},
+				{key: "email", label: "Email", labelAr: "البريد الإلكتروني", kind: email, required: never, help: "Duplicate check (not enforced by the engine yet)."},
+				{key: "mobile", label: "Mobile", labelAr: "الجوال", kind: phone, required: never, help: "Duplicate check (not enforced by the engine yet)."},
+				{key: "phone", label: "Phone", labelAr: "الهاتف", kind: phone, required: never},
+				{key: "phone_ext", label: "Phone Extension", labelAr: "Phone Extension", kind: text, required: never, arUntranslated: true},
+				{key: "whatsapp", label: "WhatsApp Number", labelAr: "رقم واتساب", kind: phone, required: never},
+				{key: "website", label: "Website", labelAr: "الموقع الإلكتروني", kind: url, required: never, help: "Duplicate check (not enforced by the engine yet)."},
+				{key: "industry", label: "Industry", labelAr: "القطاع", kind: drop, required: never, config: crmFromList("crm_industry")},
+				{key: "customer_segment", label: "Customer Segment", labelAr: "شريحة العميل", kind: drop, required: never, config: crmFromList("crm_customer_segment")},
+				{key: "employees", label: "Number of Employees", labelAr: "عدد الموظفين", kind: num, required: never},
+				{key: "annual_revenue", label: "Annual Revenue", labelAr: "الإيراد السنوي", kind: num, required: never, help: "Amount in the record's currency."},
+				{key: "country", label: "Country", labelAr: "الدولة", kind: drop, required: never, config: crmFromList("crm_country"), help: "Default: Saudi Arabia (not applied by the engine yet)."},
+				{key: "region", label: "Region", labelAr: "المنطقة", kind: text, required: never},
+				{key: "city", label: "City", labelAr: "المدينة", kind: text, required: never},
+				{key: "address", label: "Address", labelAr: "العنوان", kind: long, required: never},
+				{key: "territory", label: "Territory", labelAr: "النطاق", kind: link, required: never, config: crmLinkTo(crmTerritoryTypeKey)},
+				{key: "language", label: "Preferred Language", labelAr: "اللغة المفضلة", kind: drop, required: never, config: crmDropdown([2]string{"arabic", "Arabic"}, [2]string{"english", "English"})},
+				{key: "lead_source", label: "Lead Source", labelAr: "مصدر العميل المحتمل", kind: drop, required: req, config: crmFromList("crm_lead_source")},
+				{key: "source_detail", label: "Source Detail", labelAr: "Source Detail", kind: text, required: never, help: "Form or API that sent the lead", arUntranslated: true},
+				{key: "campaign", label: "Campaign", labelAr: "الحملة", kind: link, required: never, config: crmLinkTo(crmCampaignTypeKey)},
+				{key: "inquiry_type", label: "Inquiry Type", labelAr: "Inquiry Type", kind: drop, required: never, config: crmFromList("crm_inquiry_type"), arUntranslated: true},
+				{key: "enquiry_message", label: "Enquiry Message", labelAr: "Enquiry Message", kind: long, required: never, arUntranslated: true},
+				{key: "lead_rating", label: "Lead Rating", labelAr: "Lead Rating", kind: drop, required: never, config: crmDropdown([2]string{"hot", "Hot"}, [2]string{"warm", "Warm"}, [2]string{"cold", "Cold"}), help: "Values proposed; FRD names the field only", arUntranslated: true},
+				{key: "q_need", label: "Need", labelAr: "Need", kind: drop, required: never, config: crmDropdown([2]string{"confirmed", "Confirmed"}, [2]string{"potential", "Potential"}, [2]string{"none", "None"}), arUntranslated: true},
+				{key: "q_budget", label: "Budget", labelAr: "الميزانية", kind: drop, required: never, config: crmDropdown([2]string{"confirmed", "Confirmed"}, [2]string{"estimated", "Estimated"}, [2]string{"unknown", "Unknown"})},
+				{key: "q_authority", label: "Authority", labelAr: "Authority", kind: drop, required: never, config: crmDropdown([2]string{"decision_maker", "Decision Maker"}, [2]string{"influencer", "Influencer"}, [2]string{"unknown", "Unknown"}), arUntranslated: true},
+				{key: "q_timeline", label: "Timeline", labelAr: "Timeline", kind: drop, required: never, config: crmDropdown([2]string{"immediate", "Immediate"}, [2]string{"1_3_months", "1-3 months"}, [2]string{"3_6_months", "3-6 months"}, [2]string{"later", "Later"}), arUntranslated: true},
+				{key: "q_fit", label: "Fit", labelAr: "Fit", kind: drop, required: never, config: crmDropdown([2]string{"high", "High"}, [2]string{"medium", "Medium"}, [2]string{"low", "Low"}), arUntranslated: true},
+				{key: "q_requirement", label: "Requirement Clarity", labelAr: "Requirement Clarity", kind: drop, required: never, config: crmDropdown([2]string{"clearly_defined", "Clearly Defined"}, [2]string{"partially_defined", "Partially Defined"}, [2]string{"unknown", "Unknown"}), arUntranslated: true},
+				{key: "lead_score", label: "Lead Score", labelAr: "Lead Score", kind: num, required: never, provenance: derived, formula: "Points per qualification answer (Profile Fit + Engagement + Requirement + Buying Intent)", help: "Rule-based formula in MVP 0; Cintrix scoring engine from MVP 1", arUntranslated: true},
+				{key: "requirement", label: "Requirement", labelAr: "المتطلب", kind: long, required: never},
+				{key: "product_interest", label: "Product / Service Interest", labelAr: "Product / Service Interest", kind: multiSel, required: never, config: crmFromList("crm_product"), arUntranslated: true},
+				{key: "product_plan", label: "Product Plan", labelAr: "Product Plan", kind: drop, required: never, config: crmFromList("crm_product_plan"), help: "Confirm still used", arUntranslated: true},
+				{key: "estimated_budget", label: "Estimated Budget", labelAr: "Estimated Budget", kind: num, required: never, help: "Amount in the record's currency. Frappe price assumed to be the quoted budget; confirm", arUntranslated: true},
+				{key: "price_slab", label: "Price Slab", labelAr: "Price Slab", kind: drop, required: never, config: crmFromList("crm_price_slab"), help: "Legacy; confirm still used", arUntranslated: true},
+				{key: "billing_type", label: "Billing Type", labelAr: "Billing Type", kind: drop, required: never, config: crmFromList("crm_billing_type"), help: "Legacy; confirm still used", arUntranslated: true},
+				{key: "expected_purchase_date", label: "Expected Purchase Date", labelAr: "Expected Purchase Date", kind: date, required: never, arUntranslated: true},
+				{key: "decision_maker", label: "Decision Maker", labelAr: "Decision Maker", kind: text, required: never, arUntranslated: true},
+				{key: "decision_process", label: "Decision Process", labelAr: "Decision Process", kind: long, required: never, arUntranslated: true},
+				{key: "competitors", label: "Competitors", labelAr: "المنافسون", kind: multiLink, required: never, config: crmLinkTo(crmCompetitorTypeKey)},
+				{key: "existing_system", label: "Existing System", labelAr: "Existing System", kind: text, required: never, arUntranslated: true},
+				{key: "pain_points", label: "Pain Points", labelAr: "Pain Points", kind: long, required: never, arUntranslated: true},
+				{key: "remarks", label: "Remarks", labelAr: "ملاحظات", kind: long, required: never},
+				{key: "assigned_user_id", label: "Lead Owner", labelAr: "Lead Owner", kind: user, required: req, help: "Default: Creator (not applied by the engine yet).", arUntranslated: true, matrixKey: "lead_owner"},
+				{key: "sales_team", label: "Sales Team", labelAr: "فريق المبيعات", kind: link, required: never, config: crmLinkTo(crmSalesTeamTypeKey)},
+				{key: "territory_manager", label: "Territory Manager", labelAr: "Territory Manager", kind: user, required: never, provenance: derived, formula: "From Territory", arUntranslated: true},
+				{key: "assigned_to", label: "Assigned Salesperson", labelAr: "Assigned Salesperson", kind: user, required: never, arUntranslated: true},
+				{key: "assigned_on", label: "Assignment Date", labelAr: "Assignment Date", kind: dateTime, required: never, provenance: auto, help: "Set by the Assigned transition", arUntranslated: true},
+				{key: "sla_due", label: "SLA Due", labelAr: "SLA Due", kind: dateTime, required: never, provenance: auto, help: "Timer from the lead-source SLA (30 min to 1 business day)", arUntranslated: true},
+				{key: "first_response_on", label: "First Response On", labelAr: "First Response On", kind: dateTime, required: never, provenance: auto, help: "Set by the Contacted transition", arUntranslated: true},
+				{key: "last_contact_date", label: "Last Contact Date", labelAr: "Last Contact Date", kind: date, required: never, arUntranslated: true},
+				{key: "due_date", label: "Next Follow-up Date", labelAr: "Next Follow-up Date", kind: dateTime, required: never, arUntranslated: true, matrixKey: "next_followup"},
+				{key: "next_action", label: "Next Action", labelAr: "الإجراء التالي", kind: text, required: never},
+				{key: "followup_status", label: "Follow-up Status", labelAr: "Follow-up Status", kind: text, required: never, provenance: derived, formula: "Pending / Due today / Overdue from Next Follow-up Date", arUntranslated: true},
+				{key: "opportunity", label: "Converted Opportunity", labelAr: "Converted Opportunity", kind: link, required: never, config: crmLinkTo(crmOpportunityTypeKey), arUntranslated: true},
+				{key: "contact", label: "Converted Contact", labelAr: "Converted Contact", kind: link, required: never, config: crmLinkTo(crmContactTypeKey), arUntranslated: true},
+				{key: "qualified_by", label: "Qualified By", labelAr: "Qualified By", kind: user, required: never, provenance: auto, help: "Set by the Qualified transition", arUntranslated: true},
+				{key: "qualified_on", label: "Qualified On", labelAr: "Qualified On", kind: date, required: never, provenance: auto, help: "Set by the Qualified transition", arUntranslated: true},
+				{key: "disqualify_reason", label: "Disqualification Reason", labelAr: "Disqualification Reason", kind: drop, required: never, config: crmDropdown([2]string{"no_budget", "No budget"}, [2]string{"no_need", "No need"}, [2]string{"not_decision_maker", "Not decision maker"}, [2]string{"out_of_territory", "Out of territory"}, [2]string{"duplicate", "Duplicate"}, [2]string{"invalid_contact", "Invalid contact"}, [2]string{"other", "Other"}), help: "Values proposed", arUntranslated: true},
+				{key: "lost_reason", label: "Lost Reason", labelAr: "Lost Reason", kind: drop, required: never, config: crmFromList("crm_lost_reason"), arUntranslated: true},
+				{key: "unsubscribed", label: "Unsubscribed", labelAr: "Unsubscribed", kind: yesno, required: never, help: "Default: No (not applied by the engine yet).", arUntranslated: true},
+				{key: "source_system", label: "Source System", labelAr: "Source System", kind: text, required: never, help: "Origin site for API-created leads", arUntranslated: true},
+				{key: "external_ref", label: "External Reference", labelAr: "External Reference", kind: text, required: never, help: "Unique per source system (not enforced by the engine yet).", arUntranslated: true},
 			},
 		},
 		{
 			key: crmAccountTypeKey, name: "Account", nameAr: "حساب", icon: "building-2",
-			prefix: "ACC", pattern: "ACC-YYYY-NNNN",
+			prefix: "ACC", pattern: "ACC-NNNNN",
 			fields: []crmFieldSpec{
-				{key: "account_type", label: "Account type", labelAr: "نوع الحساب", kind: drop, required: req,
-					config: crmDropdown(
-						[2]string{"prospect", "Prospect"}, [2]string{"customer", "Customer"},
-						[2]string{"partner", "Partner"}),
-					help: "Aligned to the FoxERP Customer master; the integration reads this field."},
-				{key: "industry", label: "Industry", labelAr: "القطاع", kind: text, required: never},
-				{key: "website", label: "Website", labelAr: "الموقع الإلكتروني", kind: url, required: never},
-				{key: "main_phone", label: "Main phone", labelAr: "الهاتف الرئيسي", kind: phone, required: never},
-				{key: "main_email", label: "Main email", labelAr: "البريد الرئيسي", kind: email, required: never},
-				{key: "tax_number", label: "VAT number", labelAr: "الرقم الضريبي", kind: text, required: never},
+				{key: "subject_en", label: "Organization Name (EN)", labelAr: "Organization Name (EN)", kind: text, required: req, help: "Duplicate check (not enforced by the engine yet).", arUntranslated: true, matrixKey: "name_en"},
+				{key: "subject_ar", label: "Organization Name (AR)", labelAr: "Organization Name (AR)", kind: text, required: never, arUntranslated: true, matrixKey: "name_ar"},
+				{key: "trading_name", label: "Trading Name", labelAr: "الاسم التجاري", kind: text, required: never},
+				{key: "customer_type", label: "Customer Type", labelAr: "Customer Type", kind: drop, required: req, config: crmDropdown([2]string{"prospect", "Prospect"}, [2]string{"customer", "Customer"}, [2]string{"partner", "Partner"}, [2]string{"former_customer", "Former Customer"}), help: "Default: Prospect (not applied by the engine yet).", arUntranslated: true},
+				{key: "industry", label: "Industry", labelAr: "القطاع", kind: drop, required: never, config: crmFromList("crm_industry")},
+				{key: "customer_segment", label: "Customer Segment", labelAr: "شريحة العميل", kind: drop, required: never, config: crmFromList("crm_customer_segment")},
+				{key: "employees", label: "Number of Employees", labelAr: "عدد الموظفين", kind: num, required: never},
+				{key: "annual_revenue", label: "Annual Revenue", labelAr: "الإيراد السنوي", kind: num, required: never, help: "Amount in the record's currency."},
+				{key: "website", label: "Website", labelAr: "الموقع الإلكتروني", kind: url, required: never, help: "Duplicate check (not enforced by the engine yet)."},
+				{key: "phone", label: "Phone", labelAr: "الهاتف", kind: phone, required: never, help: "Duplicate check (not enforced by the engine yet)."},
+				{key: "email", label: "General Email", labelAr: "General Email", kind: email, required: never, arUntranslated: true},
+				{key: "vat_no", label: "Tax / VAT Registration No.", labelAr: "Tax / VAT Registration No.", kind: text, required: never, help: "Duplicate check (not enforced by the engine yet).", arUntranslated: true},
+				{key: "country", label: "Country", labelAr: "الدولة", kind: drop, required: never, config: crmFromList("crm_country"), help: "Default: Saudi Arabia (not applied by the engine yet)."},
 				{key: "city", label: "City", labelAr: "المدينة", kind: text, required: never},
-				{key: "billing_address", label: "Billing address", labelAr: "عنوان الفوترة", kind: long, required: never},
+				{key: "address", label: "Address", labelAr: "العنوان", kind: long, required: never},
+				{key: "territory", label: "Territory", labelAr: "النطاق", kind: link, required: never, config: crmLinkTo(crmTerritoryTypeKey)},
+				{key: "parent_account", label: "Parent Organization", labelAr: "Parent Organization", kind: link, required: never, config: crmLinkTo(crmAccountTypeKey), arUntranslated: true},
+				{key: "primary_contact", label: "Primary Contact", labelAr: "Primary Contact", kind: link, required: never, config: crmLinkTo(crmContactTypeKey), arUntranslated: true},
+				{key: "assigned_user_id", label: "Account Owner", labelAr: "Account Owner", kind: user, required: req, help: "Default: Creator (not applied by the engine yet).", arUntranslated: true, matrixKey: "account_owner"},
+				{key: "sales_team", label: "Sales Team", labelAr: "فريق المبيعات", kind: link, required: never, config: crmLinkTo(crmSalesTeamTypeKey)},
+				{key: "customer_since", label: "Customer Since", labelAr: "Customer Since", kind: date, required: never, provenance: auto, help: "Set when the first Opportunity is won", arUntranslated: true},
 			},
 		},
 		{
-			key: crmContactTypeKey, name: "Contact", nameAr: "جهة اتصال", icon: "user",
-			prefix: "CON", pattern: "CON-YYYY-NNNN",
+			key: crmContactTypeKey, name: "Contact", nameAr: "جهة اتصال", icon: "users",
+			prefix: "CON", pattern: "CON-NNNNN",
 			fields: []crmFieldSpec{
-				{key: "job_title", label: "Job title", labelAr: "المسمى الوظيفي", kind: text, required: never},
-				{key: "contact_role", label: "Role in the deal", labelAr: "الدور في الصفقة", kind: drop, required: never,
-					config: crmDropdown(
-						[2]string{"decision_maker", "Decision maker"}, [2]string{"influencer", "Influencer"},
-						[2]string{"economic_buyer", "Economic buyer"}, [2]string{"technical_buyer", "Technical buyer"},
-						[2]string{"gatekeeper", "Gatekeeper"}, [2]string{"user", "End user"})},
-				{key: "preferred_channel", label: "Preferred channel", labelAr: "قناة التواصل المفضلة", kind: drop, required: never,
-					config: crmDropdown(
-						[2]string{"phone", "Phone"}, [2]string{"whatsapp", "WhatsApp"},
-						[2]string{"email", "Email"}, [2]string{"sms", "SMS"}),
-					help: "Read by the Cintrix omnichannel router from MVP 1."},
-				{key: "mobile", label: "Mobile", labelAr: "الجوال", kind: phone, required: req},
-				{key: "email", label: "Email", labelAr: "البريد الإلكتروني", kind: email, required: never},
+				{key: "salutation", label: "Salutation", labelAr: "اللقب", kind: drop, required: never, config: crmDropdown([2]string{"mr", "Mr"}, [2]string{"ms", "Ms"}, [2]string{"dr", "Dr"}, [2]string{"eng", "Eng."})},
+				{key: "first_name_en", label: "First Name (EN)", labelAr: "الاسم الأول", kind: text, required: req},
+				{key: "last_name_en", label: "Last Name (EN)", labelAr: "اسم العائلة", kind: text, required: never},
+				{key: "subject_en", label: "Full Name", labelAr: "Full Name", kind: text, required: never, provenance: derived, formula: "First + Last", arUntranslated: true, matrixKey: "full_name"},
+				{key: "subject_ar", label: "Full Name (AR)", labelAr: "Full Name (AR)", kind: text, required: never, arUntranslated: true, matrixKey: "full_name_ar"},
+				{key: "job_title", label: "Job Title", labelAr: "المسمى الوظيفي", kind: text, required: never},
+				{key: "department", label: "Department", labelAr: "الإدارة", kind: text, required: never},
+				{key: "email", label: "Email", labelAr: "البريد الإلكتروني", kind: email, required: never, help: "Duplicate check (not enforced by the engine yet)."},
+				{key: "mobile", label: "Mobile", labelAr: "الجوال", kind: phone, required: never, help: "Duplicate check (not enforced by the engine yet)."},
+				{key: "phone", label: "Phone", labelAr: "الهاتف", kind: phone, required: never},
+				{key: "whatsapp", label: "WhatsApp Number", labelAr: "رقم واتساب", kind: phone, required: never},
 				{key: "linkedin", label: "LinkedIn", labelAr: "لينكدإن", kind: url, required: never},
+				{key: "address", label: "Address", labelAr: "العنوان", kind: long, required: never},
+				{key: "comm_preference", label: "Communication Preference", labelAr: "Communication Preference", kind: drop, required: never, config: crmDropdown([2]string{"email", "Email"}, [2]string{"phone", "Phone"}, [2]string{"whatsapp", "WhatsApp"}, [2]string{"sms", "SMS"}, [2]string{"in_person", "In person"}), help: "Cintrix routing reads it from MVP 1", arUntranslated: true},
+				{key: "language", label: "Preferred Language", labelAr: "اللغة المفضلة", kind: drop, required: never, config: crmDropdown([2]string{"arabic", "Arabic"}, [2]string{"english", "English"})},
+				{key: "account", label: "Account", labelAr: "الحساب", kind: link, required: never, config: crmLinkTo(crmAccountTypeKey)},
+				{key: "other_accounts", label: "Other Accounts", labelAr: "Other Accounts", kind: multiLink, required: never, config: crmLinkTo(crmAccountTypeKey), arUntranslated: true},
+				{key: "contact_type", label: "Contact Type", labelAr: "Contact Type", kind: drop, required: never, config: crmDropdown([2]string{"prospect", "Prospect"}, [2]string{"customer", "Customer"}, [2]string{"partner", "Partner"}, [2]string{"vendor", "Vendor"}, [2]string{"other", "Other"}), help: "Values proposed", arUntranslated: true},
+				{key: "contact_roles", label: "Contact Roles", labelAr: "Contact Roles", kind: multiSel, required: never, config: crmDropdown([2]string{"decision_maker", "Decision Maker"}, [2]string{"buyer", "Buyer"}, [2]string{"influencer", "Influencer"}, [2]string{"user", "User"}, [2]string{"technical_contact", "Technical Contact"}, [2]string{"finance_contact", "Finance Contact"}, [2]string{"procurement", "Procurement"}, [2]string{"management", "Management"}, [2]string{"other", "Other"}), help: "Covers the FRD's Decision Maker / Influencer / Technical / Finance flags", arUntranslated: true},
+				{key: "is_primary", label: "Primary Contact", labelAr: "Primary Contact", kind: yesno, required: never, help: "Default: No (not applied by the engine yet).", arUntranslated: true},
+				{key: "source_lead", label: "Source Lead", labelAr: "Source Lead", kind: link, required: never, config: crmLinkTo(crmLeadTypeKey), arUntranslated: true},
+				{key: "assigned_user_id", label: "Contact Owner", labelAr: "Contact Owner", kind: user, required: req, help: "Default: Creator (not applied by the engine yet).", arUntranslated: true, matrixKey: "contact_owner"},
+				{key: "do_not_contact", label: "Do Not Contact", labelAr: "Do Not Contact", kind: yesno, required: never, help: "Default: No (not applied by the engine yet).", arUntranslated: true},
 			},
 		},
 		{
-			key: crmDealTypeKey, name: "Deal", nameAr: "صفقة", icon: "handshake",
-			prefix: "DEAL", pattern: "DEAL-YYYY-NNNN",
-			// The approval capability is what makes discount approval
-			// configuration rather than code: it seals a stamp on the named
-			// transition, which crmSeedWorkflow creates below. The stamp key
-			// is RESERVED by the capability, which is why no field named
-			// discount_approval is declared here — the capability declares
-			// discount_approval_authority and discount_approval_delegation_note
-			// itself, and a field of the reserved key would be removed.
-			capabilities: `[` +
-				`{"key":"approval","config":{"stamp_key":"discount_approval","transitions":["approve_discount"]}},` +
-				`{"key":"due_warning","config":{"days":[3,7]}}]`,
+			key: crmOpportunityTypeKey, name: "Opportunity", nameAr: "فرصة بيع", icon: "handshake",
+			prefix: "OPP", pattern: "OPP-YYYY-NNNNN",
+			capabilities: `[{"key":"approval","config":{"stamp_key":"discount_approval","transitions":["approve_discount"]}},{"key":"due_warning","config":{"days":[7,3]}}]`,
 			fields: []crmFieldSpec{
-				{key: "deal_value", label: "Deal value", labelAr: "قيمة الصفقة", kind: num, required: req},
-				{key: "currency", label: "Currency", labelAr: "العملة", kind: drop, required: never,
-					config: crmDropdown([2]string{"SAR", "SAR"}, [2]string{"USD", "USD"}, [2]string{"EUR", "EUR"})},
-				{key: "expected_close_date", label: "Expected close date", labelAr: "تاريخ الإغلاق المتوقع", kind: date, required: req},
-				{key: "probability", label: "Probability", labelAr: "الاحتمالية", kind: pct, required: never,
-					help: "Feeds the weighted pipeline report in MVP 1."},
-				{key: "deal_type", label: "Deal type", labelAr: "نوع الصفقة", kind: drop, required: req,
-					config: crmDropdown(
-						[2]string{"new", "New business"}, [2]string{"upsell", "Upsell"},
-						[2]string{"cross_sell", "Cross-sell"}, [2]string{"renewal", "Renewal"})},
-				{key: "competitor", label: "Competitor", labelAr: "المنافس", kind: text, required: never},
-				{key: "discount_percent", label: "Discount %", labelAr: "نسبة الخصم", kind: pct, required: never},
-				{key: "next_step", label: "Next step", labelAr: "الخطوة التالية", kind: text, required: never},
-				// Both are gates on the closing transitions, not form fields.
-				{key: "win_reason", label: "Win reason", labelAr: "سبب الفوز", kind: long, required: never},
-				{key: "loss_reason", label: "Loss reason", labelAr: "سبب الخسارة", kind: long, required: never},
+				{key: "subject_en", label: "Opportunity Name", labelAr: "Opportunity Name", kind: text, required: req, arUntranslated: true, matrixKey: "opportunity_name"},
+				{key: "account", label: "Account", labelAr: "الحساب", kind: link, required: req, config: crmLinkTo(crmAccountTypeKey)},
+				{key: "primary_contact", label: "Primary Contact", labelAr: "Primary Contact", kind: link, required: never, config: crmLinkTo(crmContactTypeKey), arUntranslated: true},
+				{key: "other_contacts", label: "Other Contacts", labelAr: "Other Contacts", kind: multiLink, required: never, config: crmLinkTo(crmContactTypeKey), arUntranslated: true},
+				{key: "opportunity_type", label: "Opportunity Type", labelAr: "Opportunity Type", kind: drop, required: req, config: crmDropdown([2]string{"new_business", "New Business"}, [2]string{"upsell", "Upsell"}, [2]string{"cross_sell", "Cross-sell"}, [2]string{"renewal", "Renewal"}), help: "Default: New Business (not applied by the engine yet).", arUntranslated: true},
+				{key: "lead", label: "Lead Reference", labelAr: "Lead Reference", kind: link, required: never, config: crmLinkTo(crmLeadTypeKey), arUntranslated: true},
+				{key: "source", label: "Source", labelAr: "المصدر", kind: drop, required: never, config: crmFromList("crm_lead_source"), help: "Default: From Lead (not applied by the engine yet)."},
+				{key: "campaign", label: "Campaign", labelAr: "الحملة", kind: link, required: never, config: crmLinkTo(crmCampaignTypeKey), help: "Default: From Lead (not applied by the engine yet)."},
+				{key: "territory", label: "Territory", labelAr: "النطاق", kind: link, required: never, config: crmLinkTo(crmTerritoryTypeKey), help: "Default: From Account (not applied by the engine yet)."},
+				{key: "industry", label: "Industry", labelAr: "القطاع", kind: drop, required: never, config: crmFromList("crm_industry"), help: "Default: From Account (not applied by the engine yet)."},
+				{key: "customer_segment", label: "Customer Segment", labelAr: "شريحة العميل", kind: drop, required: never, config: crmFromList("crm_customer_segment"), help: "Default: From Account (not applied by the engine yet)."},
+				{key: "project_name", label: "Project Name", labelAr: "Project Name", kind: text, required: never, arUntranslated: true},
+				{key: "business_unit", label: "Business Unit", labelAr: "Business Unit", kind: drop, required: never, config: crmFromList("crm_business_unit"), arUntranslated: true},
+				{key: "department", label: "Department", labelAr: "الإدارة", kind: drop, required: never, config: crmFromList("crm_department")},
+				{key: "description", label: "Description", labelAr: "الوصف", kind: long, required: never},
+				{key: "currency", label: "Currency", labelAr: "العملة", kind: drop, required: req, config: crmDropdown([2]string{"sar", "SAR"}, [2]string{"usd", "USD"}, [2]string{"eur", "EUR"}, [2]string{"aed", "AED"}), help: "Default: SAR (not applied by the engine yet)."},
+				{key: "exchange_rate", label: "Exchange Rate", labelAr: "Exchange Rate", kind: num, required: never, help: "Default: 1 (not applied by the engine yet).", arUntranslated: true},
+				{key: "estimated_value", label: "Estimated Value", labelAr: "Estimated Value", kind: num, required: never, help: "Amount in the record's currency.", arUntranslated: true},
+				{key: "discount_pct", label: "Discount %", labelAr: "Discount %", kind: pct, required: never, help: "Above threshold sends the deal to Commercial Approval", arUntranslated: true},
+				{key: "expected_value", label: "Expected Value", labelAr: "Expected Value", kind: num, required: never, help: "Amount in the record's currency. Sum of Product Lines once MVP 2 adds them", arUntranslated: true},
+				{key: "expected_value_base", label: "Expected Value (SAR)", labelAr: "Expected Value (SAR)", kind: num, required: never, provenance: derived, formula: "Expected Value x Exchange Rate", arUntranslated: true},
+				{key: "probability", label: "Probability", labelAr: "الاحتمالية", kind: pct, required: req, help: "Default: From stage (not applied by the engine yet)."},
+				{key: "weighted_value", label: "Weighted Value", labelAr: "Weighted Value", kind: num, required: never, provenance: derived, formula: "Expected Value x Probability", arUntranslated: true},
+				{key: "final_value", label: "Final Value", labelAr: "Final Value", kind: num, required: never, help: "Amount in the record's currency.", arUntranslated: true},
+				{key: "assigned_user_id", label: "Sales Owner", labelAr: "Sales Owner", kind: user, required: req, help: "Default: Creator (not applied by the engine yet).", arUntranslated: true, matrixKey: "sales_owner"},
+				{key: "sales_team", label: "Sales Team", labelAr: "فريق المبيعات", kind: link, required: never, config: crmLinkTo(crmSalesTeamTypeKey)},
+				{key: "sdm", label: "Solution Delivery Manager", labelAr: "Solution Delivery Manager", kind: user, required: never, help: "Meaning of SDM to confirm", arUntranslated: true},
+				{key: "due_date", label: "Expected Closing Date", labelAr: "Expected Closing Date", kind: date, required: never, arUntranslated: true, matrixKey: "expected_close"},
+				{key: "next_followup", label: "Next Follow-up Date", labelAr: "Next Follow-up Date", kind: dateTime, required: never, arUntranslated: true},
+				{key: "next_action", label: "Next Action", labelAr: "الإجراء التالي", kind: text, required: never},
+				{key: "requirement", label: "Requirement", labelAr: "المتطلب", kind: long, required: never},
+				{key: "customer_need", label: "Customer Need / Client Case", labelAr: "Customer Need / Client Case", kind: long, required: never, arUntranslated: true},
+				{key: "proposed_solution", label: "Proposed Solution", labelAr: "Proposed Solution", kind: long, required: never, arUntranslated: true},
+				{key: "decision_maker", label: "Decision Maker", labelAr: "Decision Maker", kind: link, required: never, config: crmLinkTo(crmContactTypeKey), arUntranslated: true},
+				{key: "competitors", label: "Competitors", labelAr: "المنافسون", kind: multiLink, required: never, config: crmLinkTo(crmCompetitorTypeKey)},
+				{key: "competitor_notes", label: "Competitor Notes", labelAr: "Competitor Notes", kind: long, required: never, arUntranslated: true},
+				{key: "proposal_deadline", label: "Proposal Deadline", labelAr: "Proposal Deadline", kind: date, required: never, arUntranslated: true},
+				{key: "proposal_doc", label: "Proposal Document", labelAr: "Proposal Document", kind: file, required: never, arUntranslated: true},
+				{key: "quotation_no", label: "Quotation No.", labelAr: "Quotation No.", kind: text, required: never, help: "Typed in MVP 0; linked to FoxERP quotation from MVP 2", arUntranslated: true},
+				{key: "expected_order_date", label: "Expected Order Date", labelAr: "Expected Order Date", kind: date, required: never, arUntranslated: true},
+				{key: "win_reason", label: "Winning Reason", labelAr: "Winning Reason", kind: drop, required: never, config: crmDropdown([2]string{"price", "Price"}, [2]string{"solution_fit", "Solution fit"}, [2]string{"relationship", "Relationship"}, [2]string{"delivery_time", "Delivery time"}, [2]string{"local_presence", "Local presence"}, [2]string{"other", "Other"}), help: "Values proposed", arUntranslated: true},
+				{key: "priority", label: "Priority", labelAr: "الأولوية", kind: drop, required: never, config: crmDropdown([2]string{"high", "High"}, [2]string{"medium", "Medium"}, [2]string{"low", "Low"}), help: "Default: Medium (not applied by the engine yet).", matrixKey: "priority"},
+				{key: "forecast_category", label: "Forecast Category", labelAr: "Forecast Category", kind: drop, required: req, config: crmDropdown([2]string{"pipeline", "Pipeline"}, [2]string{"best_case", "Best Case"}, [2]string{"commit", "Commit"}, [2]string{"closed_won", "Closed Won"}, [2]string{"closed_lost", "Closed Lost"}), help: "Default: From stage (not applied by the engine yet).", arUntranslated: true},
+				{key: "risk_level", label: "Risk Level", labelAr: "Risk Level", kind: drop, required: never, config: crmDropdown([2]string{"high", "High"}, [2]string{"medium", "Medium"}, [2]string{"low", "Low"}), help: "Set by stagnation timers; AI risk from MVP 2", arUntranslated: true},
+				{key: "approval_status", label: "Approval Status", labelAr: "Approval Status", kind: drop, required: never, config: crmDropdown([2]string{"not_required", "Not Required"}, [2]string{"pending", "Pending"}, [2]string{"approved", "Approved"}, [2]string{"rejected", "Rejected"}), help: "Default: Not Required (not applied by the engine yet). Set by the approval stamp at Commercial Approval", arUntranslated: true},
+				{key: "lost_reason", label: "Lost Reason", labelAr: "Lost Reason", kind: drop, required: never, config: crmFromList("crm_lost_reason"), arUntranslated: true},
+				{key: "lost_remarks", label: "Lost Remarks", labelAr: "Lost Remarks", kind: long, required: never, arUntranslated: true},
+				{key: "lost_date", label: "Lost Date", labelAr: "Lost Date", kind: date, required: never, provenance: auto, help: "Set by the Lost transition", arUntranslated: true},
+				{key: "stage_entered_on", label: "Stage Entered On", labelAr: "Stage Entered On", kind: dateTime, required: never, provenance: auto, help: "Set on every stage transition", arUntranslated: true},
+				{key: "days_in_stage", label: "Days in Stage", labelAr: "Days in Stage", kind: num, required: never, provenance: derived, formula: "Today - Stage Entered On", arUntranslated: true},
+				{key: "first_response_hours", label: "First Response (hours)", labelAr: "First Response (hours)", kind: num, required: never, help: "Legacy; kept for migrated records", arUntranslated: true},
+				{key: "tender_no", label: "Tender Number", labelAr: "Tender Number", kind: text, required: never, arUntranslated: true},
+				{key: "tender_link", label: "Tender Link", labelAr: "Tender Link", kind: url, required: never, arUntranslated: true},
+				{key: "tender_issue_date", label: "Tender Issue Date", labelAr: "Tender Issue Date", kind: date, required: never, arUntranslated: true},
+				{key: "tender_submission_date", label: "Tender Submission Date", labelAr: "Tender Submission Date", kind: date, required: never, arUntranslated: true},
+				{key: "tender_price", label: "Tender Price", labelAr: "Tender Price", kind: num, required: never, help: "Amount in the record's currency.", arUntranslated: true},
+				{key: "guarantee_required", label: "Initial Guarantee Required", labelAr: "Initial Guarantee Required", kind: yesno, required: never, help: "Default: No (not applied by the engine yet). Assumed to be the bid bond; confirm", arUntranslated: true},
+				{key: "guarantee_basis", label: "Guarantee Basis", labelAr: "Guarantee Basis", kind: drop, required: never, config: crmFromList("crm_guarantee_basis"), arUntranslated: true},
+				{key: "guarantee_pct", label: "Guarantee %", labelAr: "Guarantee %", kind: pct, required: never, help: "Meaning to confirm", arUntranslated: true},
+				{key: "guarantee_amount", label: "Guarantee Amount", labelAr: "Guarantee Amount", kind: num, required: never, help: "Amount in the record's currency. Meaning to confirm", arUntranslated: true},
+				{key: "guarantee_expiry", label: "Guarantee Expiry Date", labelAr: "Guarantee Expiry Date", kind: date, required: never, help: "Meaning to confirm", arUntranslated: true},
+				{key: "involvement_type", label: "Involvement Type", labelAr: "Involvement Type", kind: drop, required: never, config: crmFromList("crm_involvement_type"), help: "Meaning to confirm", arUntranslated: true},
+				{key: "contract_duration", label: "Contract Duration", labelAr: "Contract Duration", kind: text, required: never, help: "Unit to confirm", arUntranslated: true},
+				{key: "case_design", label: "Case Design", labelAr: "Case Design", kind: text, required: never, help: "Meaning to confirm", arUntranslated: true},
 			},
 		},
 		{
 			key: crmTaskTypeKey, name: "Task", nameAr: "مهمة", icon: "check-square",
-			prefix: "TASK", pattern: "TASK-YYYY-NNNN",
-			capabilities: `[{"key":"due_warning","config":{"days":[1,3]}}]`,
+			prefix: "TSK", pattern: "TSK-NNNNN",
+			capabilities: `[{"key":"due_warning","config":{"days":[3,1]}}]`,
 			fields: []crmFieldSpec{
-				{key: "task_type", label: "Task type", labelAr: "نوع المهمة", kind: drop, required: req,
-					config: crmDropdown(
-						[2]string{"call", "Call"}, [2]string{"meeting", "Meeting"},
-						[2]string{"email", "Email"}, [2]string{"follow_up", "Follow-up"},
-						[2]string{"demo", "Demo"}, [2]string{"other", "Other"})},
-				{key: "outcome", label: "Outcome", labelAr: "النتيجة", kind: long, required: never},
+				{key: "subject_en", label: "Subject", labelAr: "Subject", kind: text, required: req, arUntranslated: true, matrixKey: "subject"},
+				{key: "task_type", label: "Task Type", labelAr: "Task Type", kind: drop, required: never, config: crmDropdown([2]string{"follow_up", "Follow-up"}, [2]string{"to_do", "To-do"}, [2]string{"reminder", "Reminder"}, [2]string{"demo_preparation", "Demo preparation"}, [2]string{"other", "Other"}), help: "Default: Follow-up (not applied by the engine yet).", arUntranslated: true},
+				{key: "description", label: "Description", labelAr: "الوصف", kind: long, required: never},
+				{key: "related_record", label: "Related Record", labelAr: "Related Record", kind: link, required: req, arUntranslated: true},
+				{key: "assigned_user_id", label: "Assigned To", labelAr: "Assigned To", kind: user, required: req, help: "Default: Creator (not applied by the engine yet).", arUntranslated: true, matrixKey: "assigned_to"},
+				{key: "priority", label: "Priority", labelAr: "الأولوية", kind: drop, required: never, config: crmDropdown([2]string{"high", "High"}, [2]string{"medium", "Medium"}, [2]string{"low", "Low"}), help: "Default: Medium (not applied by the engine yet).", matrixKey: "priority"},
+				{key: "start_date", label: "Start Date", labelAr: "تاريخ البداية", kind: date, required: never, help: "Default: Today (not applied by the engine yet)."},
+				{key: "due_date", label: "Due Date", labelAr: "Due Date", kind: dateTime, required: req, arUntranslated: true, matrixKey: "due_date"},
+				{key: "reminder", label: "Reminder", labelAr: "Reminder", kind: dateTime, required: never, arUntranslated: true},
+				{key: "completion_pct", label: "Completion %", labelAr: "Completion %", kind: pct, required: never, help: "Default: 0 (not applied by the engine yet).", arUntranslated: true},
+				{key: "outcome", label: "Outcome", labelAr: "Outcome", kind: long, required: never, arUntranslated: true},
+				{key: "attachments", label: "Attachments", labelAr: "Attachments", kind: file, required: never, arUntranslated: true, matrixKey: "attachments"},
+			},
+		},
+		{
+			key: crmCallLogTypeKey, name: "Call log", nameAr: "سجل مكالمة", icon: "phone",
+			prefix: "CALL", pattern: "CALL-NNNNN",
+			fields: []crmFieldSpec{
+				{key: "call_time", label: "Call Date / Time", labelAr: "Call Date / Time", kind: dateTime, required: req, help: "Default: Now (not applied by the engine yet).", arUntranslated: true},
+				{key: "direction", label: "Direction", labelAr: "Direction", kind: drop, required: req, config: crmDropdown([2]string{"inbound", "Inbound"}, [2]string{"outbound", "Outbound"}), help: "Default: Outbound (not applied by the engine yet).", arUntranslated: true},
+				{key: "contact", label: "Contact", labelAr: "جهة الاتصال", kind: link, required: never, config: crmLinkTo(crmContactTypeKey)},
+				{key: "account", label: "Account", labelAr: "الحساب", kind: link, required: never, config: crmLinkTo(crmAccountTypeKey), help: "Default: From Contact (not applied by the engine yet)."},
+				{key: "lead", label: "Lead", labelAr: "العميل المحتمل", kind: link, required: never, config: crmLinkTo(crmLeadTypeKey)},
+				{key: "opportunity", label: "Opportunity", labelAr: "فرصة البيع", kind: link, required: never, config: crmLinkTo(crmOpportunityTypeKey)},
+				{key: "duration_min", label: "Duration (minutes)", labelAr: "Duration (minutes)", kind: num, required: never, arUntranslated: true},
+				{key: "outcome", label: "Call Outcome", labelAr: "Call Outcome", kind: drop, required: req, config: crmDropdown([2]string{"connected", "Connected"}, [2]string{"no_answer", "No Answer"}, [2]string{"busy", "Busy"}, [2]string{"callback_required", "Callback Required"}, [2]string{"qualified", "Qualified"}, [2]string{"not_interested", "Not Interested"}, [2]string{"wrong_number", "Wrong Number"}), arUntranslated: true},
+				{key: "notes", label: "Notes", labelAr: "ملاحظات", kind: long, required: never},
+				{key: "next_action", label: "Next Action", labelAr: "الإجراء التالي", kind: text, required: never},
+				{key: "due_date", label: "Follow-up Date", labelAr: "Follow-up Date", kind: dateTime, required: never, help: "Creates a follow-up Task", arUntranslated: true, matrixKey: "followup_date"},
+				{key: "assigned_user_id", label: "Logged By", labelAr: "Logged By", kind: user, required: never, provenance: auto, help: "Default: Creator (not applied by the engine yet).", arUntranslated: true, matrixKey: "logged_by"},
+			},
+		},
+		{
+			key: crmMeetingTypeKey, name: "Meeting", nameAr: "اجتماع", icon: "calendar",
+			prefix: "MTG", pattern: "MTG-NNNNN",
+			capabilities: `[{"key":"due_warning","config":{"days":[1]}}]`,
+			fields: []crmFieldSpec{
+				{key: "subject_en", label: "Subject", labelAr: "Subject", kind: text, required: req, arUntranslated: true, matrixKey: "subject"},
+				{key: "meeting_type", label: "Meeting Type", labelAr: "Meeting Type", kind: drop, required: req, config: crmDropdown([2]string{"meeting", "Meeting"}, [2]string{"demo", "Demo"}, [2]string{"site_visit", "Site Visit"}, [2]string{"presentation", "Presentation"}), help: "Default: Meeting (not applied by the engine yet).", arUntranslated: true},
+				{key: "due_date", label: "Start", labelAr: "Start", kind: dateTime, required: req, arUntranslated: true, matrixKey: "start"},
+				{key: "end", label: "End", labelAr: "End", kind: dateTime, required: never, arUntranslated: true},
+				{key: "location", label: "Location", labelAr: "الموقع", kind: text, required: never},
+				{key: "meeting_link", label: "Online Meeting Link", labelAr: "Online Meeting Link", kind: url, required: never, arUntranslated: true},
+				{key: "assigned_user_id", label: "Organizer", labelAr: "Organizer", kind: user, required: req, help: "Default: Creator (not applied by the engine yet).", arUntranslated: true, matrixKey: "organizer"},
+				{key: "internal_participants", label: "Internal Participants", labelAr: "Internal Participants", kind: multiUser, required: never, arUntranslated: true},
+				{key: "external_participants", label: "External Participants", labelAr: "External Participants", kind: multiLink, required: never, config: crmLinkTo(crmContactTypeKey), arUntranslated: true},
+				{key: "account", label: "Account", labelAr: "الحساب", kind: link, required: never, config: crmLinkTo(crmAccountTypeKey)},
+				{key: "opportunity", label: "Opportunity", labelAr: "فرصة البيع", kind: link, required: never, config: crmLinkTo(crmOpportunityTypeKey)},
+				{key: "lead", label: "Lead", labelAr: "العميل المحتمل", kind: link, required: never, config: crmLinkTo(crmLeadTypeKey)},
+				{key: "agenda", label: "Agenda", labelAr: "جدول الأعمال", kind: long, required: never},
+				{key: "notes", label: "Meeting Notes", labelAr: "Meeting Notes", kind: long, required: never, arUntranslated: true},
+				{key: "decisions", label: "Decisions", labelAr: "القرارات", kind: long, required: never},
+				{key: "action_items", label: "Action Items", labelAr: "Action Items", kind: long, required: never, help: "Each item can be raised as a Task", arUntranslated: true},
+				{key: "followup_date", label: "Follow-up Date", labelAr: "Follow-up Date", kind: dateTime, required: never, arUntranslated: true},
+			},
+		},
+		{
+			key: crmCampaignTypeKey, name: "Campaign", nameAr: "حملة", icon: "megaphone",
+			prefix: "CMP", pattern: "CMP-YYYY-NNN",
+			fields: []crmFieldSpec{
+				{key: "subject_en", label: "Campaign Name", labelAr: "Campaign Name", kind: text, required: req, help: "Unique (not enforced by the engine yet).", arUntranslated: true, matrixKey: "name"},
+				{key: "campaign_type", label: "Campaign Type", labelAr: "Campaign Type", kind: drop, required: req, config: crmDropdown([2]string{"email", "Email"}, [2]string{"exhibition", "Exhibition"}, [2]string{"webinar", "Webinar"}, [2]string{"digital_marketing", "Digital Marketing"}, [2]string{"social_media", "Social Media"}, [2]string{"partner", "Partner"}, [2]string{"referral", "Referral"}, [2]string{"event", "Event"}, [2]string{"product_launch", "Product Launch"}), arUntranslated: true},
+				{key: "start_date", label: "Start Date", labelAr: "تاريخ البداية", kind: date, required: req},
+				{key: "due_date", label: "End Date", labelAr: "تاريخ النهاية", kind: date, required: never, matrixKey: "end_date"},
+				{key: "assigned_user_id", label: "Owner", labelAr: "المالك", kind: user, required: req, help: "Default: Creator (not applied by the engine yet).", matrixKey: "owner"},
+				{key: "source", label: "Source", labelAr: "المصدر", kind: drop, required: never, config: crmFromList("crm_lead_source")},
+				{key: "target_segment", label: "Target Segment", labelAr: "Target Segment", kind: drop, required: never, config: crmFromList("crm_customer_segment"), arUntranslated: true},
+				{key: "territory", label: "Territory", labelAr: "النطاق", kind: link, required: never, config: crmLinkTo(crmTerritoryTypeKey)},
+				{key: "products", label: "Products", labelAr: "Products", kind: multiSel, required: never, config: crmFromList("crm_product"), arUntranslated: true},
+				{key: "description", label: "Description", labelAr: "الوصف", kind: long, required: never},
+				{key: "budget", label: "Budget", labelAr: "الميزانية", kind: num, required: never, help: "Amount in the record's currency."},
+				{key: "actual_cost", label: "Actual Cost", labelAr: "Actual Cost", kind: num, required: never, help: "Amount in the record's currency. Needed for cost per lead and per opportunity", arUntranslated: true},
+			},
+		},
+		{
+			key: crmCompetitorTypeKey, name: "Competitor", nameAr: "منافس", icon: "swords",
+			prefix: "COMP", pattern: "COMP-NNNN",
+			fields: []crmFieldSpec{
+				{key: "subject_en", label: "Competitor Name", labelAr: "Competitor Name", kind: text, required: req, help: "Unique (not enforced by the engine yet).", arUntranslated: true, matrixKey: "name"},
+				{key: "website", label: "Website", labelAr: "الموقع الإلكتروني", kind: url, required: never},
+				{key: "strengths", label: "Strengths", labelAr: "نقاط القوة", kind: long, required: never},
+				{key: "weaknesses", label: "Weaknesses", labelAr: "نقاط الضعف", kind: long, required: never},
+				{key: "active", label: "Active", labelAr: "نشط", kind: yesno, required: never, help: "Default: Yes (not applied by the engine yet)."},
+			},
+		},
+		{
+			key: crmTerritoryTypeKey, name: "Territory", nameAr: "منطقة", icon: "map-pin",
+			prefix: "TERR", pattern: "TERR-NNNN",
+			fields: []crmFieldSpec{
+				{key: "subject_en", label: "Territory Name", labelAr: "Territory Name", kind: text, required: req, help: "Unique (not enforced by the engine yet).", arUntranslated: true, matrixKey: "name"},
+				{key: "parent", label: "Parent Territory", labelAr: "Parent Territory", kind: link, required: never, config: crmLinkTo(crmTerritoryTypeKey), arUntranslated: true},
+				{key: "assigned_user_id", label: "Territory Manager", labelAr: "Territory Manager", kind: user, required: never, arUntranslated: true, matrixKey: "manager"},
+				{key: "country", label: "Country", labelAr: "الدولة", kind: drop, required: never, config: crmFromList("crm_country"), help: "Default: Saudi Arabia (not applied by the engine yet)."},
+				{key: "active", label: "Active", labelAr: "نشط", kind: yesno, required: never, help: "Default: Yes (not applied by the engine yet)."},
+			},
+		},
+		{
+			key: crmSalesTeamTypeKey, name: "Sales team", nameAr: "فريق المبيعات", icon: "users-round",
+			prefix: "TEAM", pattern: "TEAM-NNNN",
+			fields: []crmFieldSpec{
+				{key: "subject_en", label: "Team Name", labelAr: "Team Name", kind: text, required: req, help: "Unique (not enforced by the engine yet).", arUntranslated: true, matrixKey: "name"},
+				{key: "assigned_user_id", label: "Sales Manager", labelAr: "Sales Manager", kind: user, required: req, arUntranslated: true, matrixKey: "manager"},
+				{key: "members", label: "Members", labelAr: "الأعضاء", kind: multiUser, required: never},
+				{key: "parent", label: "Parent Team", labelAr: "Parent Team", kind: link, required: never, config: crmLinkTo(crmSalesTeamTypeKey), arUntranslated: true},
+				{key: "territories", label: "Territories", labelAr: "Territories", kind: multiLink, required: never, config: crmLinkTo(crmTerritoryTypeKey), arUntranslated: true},
+				{key: "active", label: "Active", labelAr: "نشط", kind: yesno, required: never, help: "Default: Yes (not applied by the engine yet)."},
 			},
 		},
 	}
@@ -411,18 +763,24 @@ func crmSeedType(tx *gorm.DB, spec crmTypeSpec, baseID uuid.UUID) (*models.Platf
 		if cfg == "" {
 			cfg = `{}`
 		}
+		prov := f.provenance
+		if prov == "" {
+			prov = models.PlatformProvenanceUser
+		}
 		def := models.PlatformFieldDef{
-			ID:           uuid.New(),
-			RecordTypeID: t.ID,
-			Key:          f.key,
-			Label:        f.label,
-			LabelAr:      f.labelAr,
-			Kind:         f.kind,
-			Config:       datatypes.JSON(cfg),
-			Provenance:   models.PlatformProvenanceUser,
-			RequiredMode: f.required,
-			SortOrder:    100 + i,
-			HelpText:     f.help,
+			ID:             uuid.New(),
+			RecordTypeID:   t.ID,
+			Key:            f.key,
+			Label:          f.label,
+			LabelAr:        f.labelAr,
+			Kind:           f.kind,
+			Config:         datatypes.JSON(cfg),
+			Provenance:     prov,
+			RequiredMode:   f.required,
+			Formula:        f.formula,
+			SortOrder:      100 + i,
+			HelpText:       f.help,
+			ArUntranslated: f.arUntranslated,
 		}
 		if err := tx.Create(&def).Error; err != nil {
 			return nil, fmt.Errorf("create field %q on %q: %w", f.key, spec.key, err)
@@ -464,32 +822,56 @@ func crmSeedLinkTypes(tx *gorm.DB, ids map[string]uuid.UUID) error {
 			Cardinality: many,
 		},
 		{
-			Key: "crm_account_deals", Label: "Deals", LabelAr: "الصفقات",
-			SourceTypeIDs: j(crmAccountTypeKey), TargetTypeIDs: j(crmDealTypeKey),
+			Key: "crm_account_opportunities", Label: "Opportunities", LabelAr: "الفرص",
+			SourceTypeIDs: j(crmAccountTypeKey), TargetTypeIDs: j(crmOpportunityTypeKey),
 			Cardinality: many,
 		},
 		{
-			Key: "crm_deal_contacts", Label: "Deal contacts", LabelAr: "جهات اتصال الصفقة",
-			SourceTypeIDs: j(crmDealTypeKey), TargetTypeIDs: j(crmContactTypeKey),
+			Key: "crm_opportunity_contacts", Label: "Opportunity contacts", LabelAr: "جهات اتصال الفرصة",
+			SourceTypeIDs: j(crmOpportunityTypeKey), TargetTypeIDs: j(crmContactTypeKey),
 			Cardinality: many,
 		},
 		{
 			// Lead conversion writes these three links in one step in MVP 1.
 			// They are seeded now so the relationship exists before the
-			// conversion code that uses it.
+			// conversion code that uses it. FRD §27.
 			Key: "crm_lead_converted", Label: "Converted to", LabelAr: "حُوِّل إلى",
 			SourceTypeIDs: j(crmLeadTypeKey),
-			TargetTypeIDs: j(crmAccountTypeKey, crmContactTypeKey, crmDealTypeKey),
+			TargetTypeIDs: j(crmAccountTypeKey, crmContactTypeKey, crmOpportunityTypeKey),
 			Cardinality:   many,
 		},
 		{
-			// A task hangs off anything. This is what makes the activity
-			// timeline on an Account or a Deal possible without a table per
-			// relationship.
+			// An activity hangs off anything. These three are what make the
+			// timeline on an Account or an Opportunity possible without a
+			// table per relationship. FRD §17.
 			Key: "crm_task_on", Label: "Task on", LabelAr: "مهمة على",
 			SourceTypeIDs: j(crmTaskTypeKey),
-			TargetTypeIDs: j(crmLeadTypeKey, crmAccountTypeKey, crmContactTypeKey, crmDealTypeKey),
+			TargetTypeIDs: j(crmLeadTypeKey, crmAccountTypeKey, crmContactTypeKey, crmOpportunityTypeKey),
 			Cardinality:   many,
+		},
+		{
+			Key: "crm_call_on", Label: "Call on", LabelAr: "مكالمة على",
+			SourceTypeIDs: j(crmCallLogTypeKey),
+			TargetTypeIDs: j(crmLeadTypeKey, crmAccountTypeKey, crmContactTypeKey, crmOpportunityTypeKey),
+			Cardinality:   many,
+		},
+		{
+			Key: "crm_meeting_on", Label: "Meeting on", LabelAr: "اجتماع على",
+			SourceTypeIDs: j(crmMeetingTypeKey),
+			TargetTypeIDs: j(crmLeadTypeKey, crmAccountTypeKey, crmContactTypeKey, crmOpportunityTypeKey),
+			Cardinality:   many,
+		},
+		{
+			// A territory is a tree, and a sales team hangs off its parent
+			// team: FRD §37 reads the chain to decide what a manager sees.
+			Key: "crm_territory_parent", Label: "Parent territory", LabelAr: "النطاق الأصل",
+			SourceTypeIDs: j(crmTerritoryTypeKey), TargetTypeIDs: j(crmTerritoryTypeKey),
+			Cardinality: many,
+		},
+		{
+			Key: "crm_team_parent", Label: "Parent team", LabelAr: "الفريق الأصل",
+			SourceTypeIDs: j(crmSalesTeamTypeKey), TargetTypeIDs: j(crmSalesTeamTypeKey),
+			Cardinality: many,
 		},
 	}
 	for i := range links {
@@ -598,96 +980,113 @@ func crmWorkflowSpecs() []crmWorkflowSpec {
 	return []crmWorkflowSpec{
 		{
 			typeKey: crmLeadTypeKey, code: "crm_lead", name: "Lead lifecycle", nameAr: "دورة حياة العميل المحتمل",
-			description: "New -> Contacted -> Qualified -> Converted, or Disqualified with a reason.",
+			description: "New to converted, with the qualification answers gated on qualifying.",
 			states: []crmStateSpec{
-				{"new", "New", "جديد", initial, "#3b82f6"},
-				{"contacted", "Contacted", "تم التواصل", normal, "#8b5cf6"},
-				{"qualified", "Qualified", "مؤهل", normal, "#22c55e"},
-				{"converted", "Converted", "تم التحويل", terminal, "#16a34a"},
-				{"disqualified", "Disqualified", "مستبعد", terminal, "#64748b"},
+				{code: "new", name: "New", nameAr: "جديد", stateType: initial},
+				{code: "assigned", name: "Assigned", nameAr: "مُسند", stateType: normal},
+				{code: "contacted", name: "Contacted", nameAr: "تم التواصل", stateType: normal},
+				{code: "nurturing", name: "Nurturing", nameAr: "قيد الرعاية", stateType: normal},
+				{code: "qualified", name: "Qualified", nameAr: "مؤهل", stateType: normal},
+				{code: "converted", name: "Converted", nameAr: "محوّل", stateType: terminal},
+				{code: "disqualified", name: "Disqualified", nameAr: "غير مؤهل", stateType: terminal},
+				{code: "lost", name: "Lost", nameAr: "مفقود", stateType: terminal},
 			},
 			transitions: []crmTransitionSpec{
-				{code: "contact", name: "Mark contacted", nameAr: "تسجيل التواصل", from: "new", to: "contacted"},
-				{code: "qualify", name: "Qualify", nameAr: "تأهيل", from: "contacted", to: "qualified"},
-				{code: "convert", name: "Convert", nameAr: "تحويل", from: "qualified", to: "converted"},
-				// The feature list's "disqualify reason required" row, as a gate.
-				{code: "disqualify", name: "Disqualify", nameAr: "استبعاد", from: "new", to: "disqualified",
-					requiredFields: []crmGateSpec{{"disqualify_reason", "Why is this lead disqualified?", "سبب استبعاد العميل المحتمل"}}},
-				{code: "disqualify_contacted", name: "Disqualify", nameAr: "استبعاد", from: "contacted", to: "disqualified",
-					requiredFields: []crmGateSpec{{"disqualify_reason", "Why is this lead disqualified?", "سبب استبعاد العميل المحتمل"}}},
+				{code: "assign", name: "Assign", nameAr: "إسناد", from: "new", to: "assigned",
+					requiredFields: []crmGateSpec{{field: "assigned_to", label: "Assigned Salesperson", labelAr: "Assigned Salesperson"}}},
+				{code: "contact", name: "Mark contacted", nameAr: "تسجيل تواصل", from: "assigned", to: "contacted",
+					requiredFields: []crmGateSpec{{field: "due_date", label: "Next Follow-up Date", labelAr: "Next Follow-up Date"}, {field: "next_action", label: "Next Action", labelAr: "الإجراء التالي"}}},
+				{code: "nurture", name: "Move to nurturing", nameAr: "نقل إلى الرعاية", from: "contacted", to: "nurturing",
+					requiredFields: []crmGateSpec{{field: "due_date", label: "Next Follow-up Date", labelAr: "Next Follow-up Date"}, {field: "next_action", label: "Next Action", labelAr: "الإجراء التالي"}}},
+				{code: "qualify", name: "Qualify", nameAr: "تأهيل", from: "contacted", to: "qualified",
+					requiredFields: []crmGateSpec{{field: "q_need", label: "Need", labelAr: "Need"}, {field: "q_budget", label: "Budget", labelAr: "الميزانية"}, {field: "q_authority", label: "Authority", labelAr: "Authority"}, {field: "q_timeline", label: "Timeline", labelAr: "Timeline"}, {field: "q_fit", label: "Fit", labelAr: "Fit"}, {field: "q_requirement", label: "Requirement Clarity", labelAr: "Requirement Clarity"}, {field: "requirement", label: "Requirement", labelAr: "المتطلب"}}},
+				{code: "qualify_nurtured", name: "Qualify", nameAr: "تأهيل", from: "nurturing", to: "qualified",
+					requiredFields: []crmGateSpec{{field: "q_need", label: "Need", labelAr: "Need"}, {field: "q_budget", label: "Budget", labelAr: "الميزانية"}, {field: "q_authority", label: "Authority", labelAr: "Authority"}, {field: "q_timeline", label: "Timeline", labelAr: "Timeline"}, {field: "q_fit", label: "Fit", labelAr: "Fit"}, {field: "q_requirement", label: "Requirement Clarity", labelAr: "Requirement Clarity"}, {field: "requirement", label: "Requirement", labelAr: "المتطلب"}}},
+				{code: "convert", name: "Convert", nameAr: "تحويل", from: "qualified", to: "converted",
+					requiredFields: []crmGateSpec{{field: "opportunity", label: "Converted Opportunity", labelAr: "Converted Opportunity"}, {field: "contact", label: "Converted Contact", labelAr: "Converted Contact"}}},
+				{code: "disqualify", name: "Disqualify", nameAr: "استبعاد", from: "contacted", to: "disqualified", requireComment: true,
+					requiredFields: []crmGateSpec{{field: "disqualify_reason", label: "Disqualification Reason", labelAr: "Disqualification Reason"}}},
+				{code: "disqualify_early", name: "Disqualify", nameAr: "استبعاد", from: "assigned", to: "disqualified", requireComment: true,
+					requiredFields: []crmGateSpec{{field: "disqualify_reason", label: "Disqualification Reason", labelAr: "Disqualification Reason"}}},
+				{code: "lose", name: "Mark lost", nameAr: "تسجيل كمفقود", from: "nurturing", to: "lost", requireComment: true,
+					requiredFields: []crmGateSpec{{field: "lost_reason", label: "Lost Reason", labelAr: "Lost Reason"}}},
 			},
 		},
 		{
-			typeKey: crmDealTypeKey, code: "crm_deal", name: "Deal pipeline", nameAr: "مسار الصفقة",
-			description: "Qualification -> Proposal -> Negotiation -> Won or Lost, with a reason required to close either way.",
+			typeKey: crmOpportunityTypeKey, code: "crm_opportunity", name: "Sales pipeline", nameAr: "مسار المبيعات",
+			description: "New opportunity to won or lost, with commercial approval between negotiation and commitment.",
 			states: []crmStateSpec{
-				{"qualification", "Qualification", "التأهيل", initial, "#3b82f6"},
-				{"proposal", "Proposal", "العرض", normal, "#8b5cf6"},
-				{"negotiation", "Negotiation", "التفاوض", normal, "#f59e0b"},
-				{"won", "Won", "مكسوبة", terminal, "#16a34a"},
-				{"lost", "Lost", "مفقودة", terminal, "#ef4444"},
+				{code: "new_opportunity", name: "New opportunity", nameAr: "فرصة جديدة", stateType: initial},
+				{code: "discovery", name: "Discovery", nameAr: "الاستكشاف", stateType: normal},
+				{code: "negotiation", name: "Negotiation", nameAr: "التفاوض", stateType: normal},
+				{code: "commercial_approval", name: "Commercial approval", nameAr: "الاعتماد التجاري", stateType: normal},
+				{code: "verbal_commitment", name: "Verbal commitment", nameAr: "التزام مبدئي", stateType: normal},
+				{code: "won", name: "Won", nameAr: "مكسوبة", stateType: terminal},
+				{code: "lost", name: "Lost", nameAr: "مفقودة", stateType: terminal},
 			},
 			transitions: []crmTransitionSpec{
-				// Moving to Proposal gates on the numbers being there, which
-				// is what stops a pipeline report from being built on blanks.
-				{code: "propose", name: "Send proposal", nameAr: "إرسال العرض", from: "qualification", to: "proposal",
-					requiredFields: []crmGateSpec{
-						{"deal_value", "Deal value", "قيمة الصفقة"},
-						{"expected_close_date", "Expected close date", "تاريخ الإغلاق المتوقع"},
-					}},
-				{code: "negotiate", name: "Move to negotiation", nameAr: "الانتقال للتفاوض", from: "proposal", to: "negotiation"},
-				// The approval capability seals its stamp on THIS code; the
-				// Deal type's capability config names it.
-				{code: "approve_discount", name: "Approve discount", nameAr: "اعتماد الخصم", from: "negotiation", to: "negotiation",
-					requiredFields: []crmGateSpec{{"discount_percent", "Discount %", "نسبة الخصم"}},
-					requireComment: true, approverOnly: true},
-				{code: "win", name: "Mark won", nameAr: "تسجيل الفوز", from: "negotiation", to: "won",
-					requiredFields: []crmGateSpec{{"win_reason", "Why was this won?", "سبب الفوز"}}},
-				{code: "lose", name: "Mark lost", nameAr: "تسجيل الخسارة", from: "negotiation", to: "lost",
-					requiredFields: []crmGateSpec{{"loss_reason", "Why was this lost?", "سبب الخسارة"}}},
-				{code: "lose_early", name: "Mark lost", nameAr: "تسجيل الخسارة", from: "proposal", to: "lost",
-					requiredFields: []crmGateSpec{{"loss_reason", "Why was this lost?", "سبب الخسارة"}}},
+				{code: "start_discovery", name: "Start discovery", nameAr: "بدء الاستكشاف", from: "new_opportunity", to: "discovery",
+					requiredFields: []crmGateSpec{{field: "primary_contact", label: "Primary Contact", labelAr: "Primary Contact"}, {field: "estimated_value", label: "Estimated Value", labelAr: "Estimated Value"}, {field: "due_date", label: "Expected Closing Date", labelAr: "Expected Closing Date"}, {field: "requirement", label: "Requirement", labelAr: "المتطلب"}}},
+				{code: "negotiate", name: "Move to negotiation", nameAr: "الانتقال للتفاوض", from: "discovery", to: "negotiation",
+					requiredFields: []crmGateSpec{{field: "expected_value", label: "Expected Value", labelAr: "Expected Value"}, {field: "next_action", label: "Next Action", labelAr: "الإجراء التالي"}, {field: "decision_maker", label: "Decision Maker", labelAr: "Decision Maker"}, {field: "competitors", label: "Competitors", labelAr: "المنافسون"}}},
+				{code: "request_approval", name: "Send for commercial approval", nameAr: "إرسال للاعتماد التجاري", from: "negotiation", to: "commercial_approval",
+					requiredFields: []crmGateSpec{{field: "discount_pct", label: "Discount %", labelAr: "Discount %"}}},
+				{code: "approve_discount", name: "Approve the discount", nameAr: "اعتماد الخصم", from: "commercial_approval", to: "verbal_commitment", requireComment: true, approverOnly: true},
+				{code: "reject_discount", name: "Reject the discount", nameAr: "رفض الخصم", from: "commercial_approval", to: "negotiation", requireComment: true, approverOnly: true},
+				{code: "commit", name: "Record verbal commitment", nameAr: "تسجيل التزام مبدئي", from: "negotiation", to: "verbal_commitment"},
+				{code: "win", name: "Mark won", nameAr: "تسجيل كمكسوبة", from: "verbal_commitment", to: "won",
+					requiredFields: []crmGateSpec{{field: "final_value", label: "Final Value", labelAr: "Final Value"}, {field: "win_reason", label: "Winning Reason", labelAr: "Winning Reason"}, {field: "expected_order_date", label: "Expected Order Date", labelAr: "Expected Order Date"}}},
+				{code: "lose", name: "Mark lost", nameAr: "تسجيل كمفقودة", from: "negotiation", to: "lost",
+					requiredFields: []crmGateSpec{{field: "lost_reason", label: "Lost Reason", labelAr: "Lost Reason"}, {field: "lost_remarks", label: "Lost Remarks", labelAr: "Lost Remarks"}}},
+				{code: "lose_early", name: "Mark lost", nameAr: "تسجيل كمفقودة", from: "discovery", to: "lost",
+					requiredFields: []crmGateSpec{{field: "lost_reason", label: "Lost Reason", labelAr: "Lost Reason"}, {field: "lost_remarks", label: "Lost Remarks", labelAr: "Lost Remarks"}}},
 			},
 		},
 		{
-			typeKey: crmTaskTypeKey, code: "crm_task", name: "Task lifecycle", nameAr: "دورة حياة المهمة",
-			description: "Open -> In progress -> Done, or Cancelled.",
+			typeKey: crmTaskTypeKey, code: "crm_task", name: "Task status", nameAr: "حالة المهمة",
+			description: "Open to done, with an outcome required to complete.",
 			states: []crmStateSpec{
-				{"open", "Open", "مفتوحة", initial, "#3b82f6"},
-				{"in_progress", "In progress", "قيد التنفيذ", normal, "#f59e0b"},
-				{"done", "Done", "منجزة", terminal, "#16a34a"},
-				{"cancelled", "Cancelled", "ملغاة", terminal, "#64748b"},
+				{code: "open", name: "Open", nameAr: "مفتوحة", stateType: initial},
+				{code: "in_progress", name: "In progress", nameAr: "قيد التنفيذ", stateType: normal},
+				{code: "completed", name: "Completed", nameAr: "منجزة", stateType: terminal},
+				{code: "cancelled", name: "Cancelled", nameAr: "ملغاة", stateType: terminal},
 			},
 			transitions: []crmTransitionSpec{
 				{code: "start", name: "Start", nameAr: "بدء", from: "open", to: "in_progress"},
-				{code: "complete", name: "Complete", nameAr: "إنجاز", from: "in_progress", to: "done",
-					requiredFields: []crmGateSpec{{"outcome", "Outcome", "النتيجة"}}},
-				{code: "cancel", name: "Cancel", nameAr: "إلغاء", from: "open", to: "cancelled",
-					requireComment: true},
+				{code: "complete", name: "Complete", nameAr: "إنجاز", from: "in_progress", to: "completed",
+					requiredFields: []crmGateSpec{{field: "outcome", label: "Outcome", labelAr: "Outcome"}}},
+				{code: "complete_direct", name: "Complete", nameAr: "إنجاز", from: "open", to: "completed",
+					requiredFields: []crmGateSpec{{field: "outcome", label: "Outcome", labelAr: "Outcome"}}},
+				{code: "cancel", name: "Cancel", nameAr: "إلغاء", from: "open", to: "cancelled", requireComment: true},
 			},
 		},
 		{
-			typeKey: crmAccountTypeKey, code: "crm_account", name: "Account status", nameAr: "حالة الحساب",
-			description: "Active -> Inactive.",
+			typeKey: crmMeetingTypeKey, code: "crm_meeting", name: "Meeting status", nameAr: "حالة الاجتماع",
+			description: "Scheduled to completed, with notes required to complete.",
 			states: []crmStateSpec{
-				{"active", "Active", "نشط", initial, "#16a34a"},
-				{"inactive", "Inactive", "غير نشط", terminal, "#64748b"},
+				{code: "scheduled", name: "Scheduled", nameAr: "مجدول", stateType: initial},
+				{code: "completed", name: "Completed", nameAr: "منعقد", stateType: terminal},
+				{code: "cancelled", name: "Cancelled", nameAr: "ملغى", stateType: terminal},
 			},
 			transitions: []crmTransitionSpec{
-				{code: "deactivate", name: "Deactivate", nameAr: "إلغاء التنشيط", from: "active", to: "inactive",
-					requireComment: true},
+				{code: "complete", name: "Record as held", nameAr: "تسجيل الانعقاد", from: "scheduled", to: "completed",
+					requiredFields: []crmGateSpec{{field: "notes", label: "Meeting Notes", labelAr: "Meeting Notes"}}},
+				{code: "cancel", name: "Cancel", nameAr: "إلغاء", from: "scheduled", to: "cancelled", requireComment: true},
 			},
 		},
 		{
-			typeKey: crmContactTypeKey, code: "crm_contact", name: "Contact status", nameAr: "حالة جهة الاتصال",
-			description: "Active -> Left the company.",
+			typeKey: crmCampaignTypeKey, code: "crm_campaign", name: "Campaign status", nameAr: "حالة الحملة",
+			description: "Planned to completed.",
 			states: []crmStateSpec{
-				{"active", "Active", "نشط", initial, "#16a34a"},
-				{"left", "Left the company", "غادر الشركة", terminal, "#64748b"},
+				{code: "planned", name: "Planned", nameAr: "مخططة", stateType: initial},
+				{code: "active", name: "Active", nameAr: "جارية", stateType: normal},
+				{code: "completed", name: "Completed", nameAr: "منتهية", stateType: terminal},
+				{code: "cancelled", name: "Cancelled", nameAr: "ملغاة", stateType: terminal},
 			},
 			transitions: []crmTransitionSpec{
-				{code: "mark_left", name: "Mark as left", nameAr: "تسجيل المغادرة", from: "active", to: "left",
-					requireComment: true},
+				{code: "launch", name: "Launch", nameAr: "إطلاق", from: "planned", to: "active"},
+				{code: "complete", name: "Close", nameAr: "إغلاق", from: "active", to: "completed"},
+				{code: "cancel", name: "Cancel", nameAr: "إلغاء", from: "planned", to: "cancelled", requireComment: true},
 			},
 		},
 	}
