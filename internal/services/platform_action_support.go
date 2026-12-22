@@ -44,8 +44,8 @@ func platformLinkNotice(ctx context.Context, sender any, res *SendNotificationRe
 	if !ok {
 		return
 	}
-	if err := l.SetMetaOnLogs(ctx, res.InboxLogIDs, &models.NotificationMeta{ID: rec.ID.String(), Type: "eo:" + typeKey}); err != nil {
-		log.Printf("eo: record %s: notice link not stored: %v", rec.Reference, err)
+	if err := l.SetMetaOnLogs(ctx, res.InboxLogIDs, &models.NotificationMeta{ID: rec.ID.String(), Type: "platform:" + typeKey}); err != nil {
+		log.Printf("platform: record %s: notice link not stored: %v", rec.Reference, err)
 	}
 }
 
@@ -198,17 +198,17 @@ func (e *platformActionExecutor) notifyUser(ctx context.Context, userID *uuid.UU
 	}
 	u, err := e.users.FindByID(ctx, *userID)
 	if err != nil || u == nil || strings.TrimSpace(u.Email) == "" {
-		log.Printf("eo: support request notice: user %s not found or has no email", *userID)
+		log.Printf("platform: support request notice: user %s not found or has no email", *userID)
 		return
 	}
 	res, err := e.notifier.SendNotification(ctx, "notification", nil, "en", []string{strings.TrimSpace(u.Email)}, nil, nil, subjectEn, bodyEn, nil, nil, platformSentBy(by), nil)
 	if err != nil {
-		log.Printf("eo: support request notice to %s failed: %v", u.Email, err)
+		log.Printf("platform: support request notice to %s failed: %v", u.Email, err)
 		return
 	}
 	if ar, ok := e.notifier.(platformArabicNotifier); ok && res != nil && len(res.InboxLogIDs) > 0 {
 		if err := ar.SetArContentOnLogs(ctx, res.InboxLogIDs, subjectAr, bodyAr); err != nil {
-			log.Printf("eo: support request notice Arabic text not stored: %v", err)
+			log.Printf("platform: support request notice Arabic text not stored: %v", err)
 		}
 	}
 	platformLinkNotice(ctx, e.notifier, res, e.typeKeyOf(ctx, about), about)

@@ -113,36 +113,36 @@ func (h *PlatformRecordHandler) RegisterRoutes(r fiber.Router, perm PlatformPerm
 		create = models.PlatformTypePermissionCreate
 		update = models.PlatformTypePermissionUpdate
 	)
-	r.Post("/", perm("eo:create"), typePerm(create), h.Create)
-	r.Get("/", perm("eo:view"), h.List)
-	r.Get("/my-assigned", perm("eo:view"), h.MyAssigned)
-	r.Get("/tracker", perm("eo:view"), h.TrackerList)
+	r.Post("/", perm("platform:create"), typePerm(create), h.Create)
+	r.Get("/", perm("platform:view"), h.List)
+	r.Get("/my-assigned", perm("platform:view"), h.MyAssigned)
+	r.Get("/tracker", perm("platform:view"), h.TrackerList)
 	// Search is the only list route that binds a BODY. It is a literal path
 	// and registers before /:id for the same reason my-assigned does.
-	r.Post("/search", perm("eo:view"), h.Search)
-	r.Post("/names", perm("eo:view"), h.Names)
-	r.Get("/directory", perm("eo:view"), h.Directory)
-	r.Get("/workflow-states/:workflow_id", perm("eo:view"), h.WorkflowStates)
-	r.Get("/:id", perm("eo:view"), typePerm(view), h.Get)
-	r.Put("/:id", perm("eo:update"), typePerm(update), h.Update)
-	r.Get("/:id/transitions", perm("eo:view"), typePerm(view), h.AvailableTransitions)
+	r.Post("/search", perm("platform:view"), h.Search)
+	r.Post("/names", perm("platform:view"), h.Names)
+	r.Get("/directory", perm("platform:view"), h.Directory)
+	r.Get("/workflow-states/:workflow_id", perm("platform:view"), h.WorkflowStates)
+	r.Get("/:id", perm("platform:view"), typePerm(view), h.Get)
+	r.Put("/:id", perm("platform:update"), typePerm(update), h.Update)
+	r.Get("/:id/transitions", perm("platform:view"), typePerm(view), h.AvailableTransitions)
 	// A transition is a WRITE to the record, so it asks for the type's update
 	// code: §7.11 names three per-type actions (view, create, update) and the
 	// seed writes exactly those three, so there is no eo:<type_key>:transition
 	// to demand and inventing one would name a code no role has ever held.
-	r.Post("/:id/transition", perm("eo:transition"), typePerm(update), h.Transition)
-	r.Get("/:id/children", perm("eo:view"), typePerm(view), h.Children)
-	r.Get("/:id/tree", perm("eo:view"), typePerm(view), h.Tree)
-	r.Get("/:id/tracker", perm("eo:view"), typePerm(view), h.Tracker)
+	r.Post("/:id/transition", perm("platform:transition"), typePerm(update), h.Transition)
+	r.Get("/:id/children", perm("platform:view"), typePerm(view), h.Children)
+	r.Get("/:id/tree", perm("platform:view"), typePerm(view), h.Tree)
+	r.Get("/:id/tracker", perm("platform:view"), typePerm(view), h.Tracker)
 	// The audit trail is the record read in full, so it carries exactly the
 	// guards GET /:id carries — and, inside the handler, the same
 	// record-level gate: these two codes are TYPE-scoped and say nothing
 	// about THIS record.
-	r.Get("/:id/history", perm("eo:view"), typePerm(view), h.History)
-	r.Get("/:id/revisions", perm("eo:view"), typePerm(view), h.Revisions)
-	r.Get("/:id/comments", perm("eo:view"), typePerm(view), h.Comments)
-	r.Post("/:id/comments", perm("eo:update"), typePerm(update), h.AddComment)
-	r.Post("/:id/links", perm("eo:update"), typePerm(update), h.CreateLink)
+	r.Get("/:id/history", perm("platform:view"), typePerm(view), h.History)
+	r.Get("/:id/revisions", perm("platform:view"), typePerm(view), h.Revisions)
+	r.Get("/:id/comments", perm("platform:view"), typePerm(view), h.Comments)
+	r.Post("/:id/comments", perm("platform:update"), typePerm(update), h.AddComment)
+	r.Post("/:id/links", perm("platform:update"), typePerm(update), h.CreateLink)
 }
 
 // ── shared plumbing ─────────────────────────────────────────────────────────

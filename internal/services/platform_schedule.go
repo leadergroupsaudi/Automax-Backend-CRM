@@ -105,7 +105,7 @@ func platformRefreshSchedule(ctx context.Context, records repository.PlatformRec
 		return nil
 	})
 	if err != nil {
-		log.Printf("eo: record %s: schedule refresh failed: %v", rec.Reference, err)
+		log.Printf("platform: record %s: schedule refresh failed: %v", rec.Reference, err)
 	}
 }
 

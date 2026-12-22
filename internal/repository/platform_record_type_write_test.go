@@ -495,7 +495,7 @@ func TestPlatformRecordTypeCreateWritesNoCodesForAnAbstractType(t *testing.T) {
 		t.Fatalf("create the abstract type: %v", err)
 	}
 	var n int64
-	if err := db.Model(&models.Permission{}).Where("code LIKE ?", "eo:eo\\_abstract\\_base:%").Count(&n).Error; err != nil {
+	if err := db.Model(&models.Permission{}).Where("code LIKE ?", "platform:eo\\_abstract\\_base:%").Count(&n).Error; err != nil {
 		t.Fatalf("count: %v", err)
 	}
 	if n != 0 {
@@ -526,7 +526,7 @@ func TestPlatformRecordTypeCreateRollsBackWhenARoleIsMissing(t *testing.T) {
 	if n != 0 {
 		t.Errorf("%d type rows after a failed grant, want 0: the transaction did not roll back", n)
 	}
-	if err := db.Model(&models.Permission{}).Where("code LIKE ?", "eo:eo\\_board\\_resolution:%").Count(&n).Error; err != nil {
+	if err := db.Model(&models.Permission{}).Where("code LIKE ?", "platform:eo\\_board\\_resolution:%").Count(&n).Error; err != nil {
 		t.Fatalf("count permissions: %v", err)
 	}
 	if n != 0 {
@@ -593,7 +593,7 @@ func TestPlatformRecordTypeUpdateDoesNotReinstateARevokedGrant(t *testing.T) {
 		t.Fatalf("read the role: %v", err)
 	}
 	var perms []models.Permission
-	if err := db.Where("code LIKE ?", "eo:eo\\_board\\_resolution:%").Find(&perms).Error; err != nil {
+	if err := db.Where("code LIKE ?", "platform:eo\\_board\\_resolution:%").Find(&perms).Error; err != nil {
 		t.Fatalf("read the codes: %v", err)
 	}
 	if err := db.Model(&role).Association("Permissions").Delete(perms); err != nil {
@@ -764,7 +764,7 @@ func TestPlatformRecordTypeUpdateRefusesAdoptingAnotherTypesCodes(t *testing.T) 
 		// predicate, so a soft-deleted row still occupies the code. This
 		// models a type whose codes were never written, which is the state
 		// NEW-2's fix converges.
-		if err := db.Unscoped().Where("code LIKE ?", "eo:eo\\_board\\_resolution:%").Delete(&models.Permission{}).Error; err != nil {
+		if err := db.Unscoped().Where("code LIKE ?", "platform:eo\\_board\\_resolution:%").Delete(&models.Permission{}).Error; err != nil {
 			t.Fatalf("remove the codes: %v", err)
 		}
 		if n := platformCountTypeCodes(t, db, ty.Key); n != 0 {
@@ -797,7 +797,7 @@ func TestPlatformRecordTypeUpdateDoesNotResurrectADeletedPermission(t *testing.T
 		t.Fatalf("create: %v", err)
 	}
 	// A soft delete, which is what DELETE /admin/permissions/:id performs.
-	if err := db.Where("code LIKE ?", "eo:eo\\_board\\_resolution:%").Delete(&models.Permission{}).Error; err != nil {
+	if err := db.Where("code LIKE ?", "platform:eo\\_board\\_resolution:%").Delete(&models.Permission{}).Error; err != nil {
 		t.Fatalf("delete the codes: %v", err)
 	}
 

@@ -70,7 +70,7 @@ func NewPlatformSignoffHandler(db *gorm.DB) *PlatformSignoffHandler {
 // below is scoped per record type — so eo:view would be too wide and a code of
 // its own would be one more thing to grant on a deployment that already grants
 // this one.
-const platformSignoffManage = "eo:types:manage"
+const platformSignoffManage = "platform:types:manage"
 
 // RegisterRoutes registers the sign-off routes on r.
 //

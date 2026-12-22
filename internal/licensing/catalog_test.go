@@ -128,10 +128,10 @@ func TestPlatformEngineFeatureIsCatalogued(t *testing.T) {
 	if f == nil {
 		t.Fatal("FeaturePlatformEngine missing from Catalog")
 	}
-	if len(f.PermissionModules) != 1 || f.PermissionModules[0] != "eo" {
+	if len(f.PermissionModules) != 1 || f.PermissionModules[0] != "platform" {
 		t.Errorf("PermissionModules = %v, want [eo]", f.PermissionModules)
 	}
-	if got := FeatureForModule("eo"); got == nil || *got != FeaturePlatformEngine {
+	if got := FeatureForModule("platform"); got == nil || *got != FeaturePlatformEngine {
 		t.Errorf("FeatureForModule(eo) = %v, want FeaturePlatformEngine", got)
 	}
 }

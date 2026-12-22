@@ -130,7 +130,7 @@ func (f *platformGateFixture) do(t *testing.T, method, path, body string) int {
 // names and the branch has never had: a user granted Directives must not read
 // a Decision Record.
 func TestRequirePlatformTypePermissionRefusesAForeignType(t *testing.T) {
-	user := platformGateUser("eo:view", "eo:update", models.PlatformTypePermissionCode("platform_directive", models.PlatformTypePermissionView))
+	user := platformGateUser("platform:view", "platform:update", models.PlatformTypePermissionCode("platform_directive", models.PlatformTypePermissionView))
 	f := newPlatformGateFixture(t, user, nil, nil)
 
 	if got := f.do(t, "GET", "/platform-records/"+f.decision.String(), ""); got != fiber.StatusForbidden {

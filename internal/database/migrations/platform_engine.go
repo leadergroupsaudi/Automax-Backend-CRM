@@ -75,6 +75,44 @@ var legacyEOTables = map[string]string{
 	"eo_seed_steps":        "platform_seed_steps",
 }
 
+// renameLegacyEOPermissions carries a pre-rename database's permission rows
+// forward. The engine's permission codes moved from eo:* to platform:* and
+// their module from "eo" to "platform" when the engine was renamed for the CRM
+// product, and those codes are DATA: they sit in the permissions table and in
+// every role_permissions row that grants one.
+//
+// Without this, an upgraded deployment keeps rows nothing reads any more. The
+// seed would insert the platform:* codes beside them and every existing grant
+// would silently stop working — users would simply lose access to the
+// registers, with no error anywhere to say why.
+//
+// Renaming only where the new code does not already exist makes this
+// idempotent and leaves a half-migrated database alone rather than colliding
+// with the unique index on permissions.code.
+func renameLegacyEOPermissions(db *gorm.DB) error {
+	if !db.Migrator().HasTable("permissions") {
+		return nil
+	}
+	const renameCodes = `
+		UPDATE permissions p
+		   SET code = 'platform:' || substring(p.code from 4),
+		       module = 'platform'
+		 WHERE p.code LIKE 'eo:%'
+		   AND NOT EXISTS (
+		       SELECT 1 FROM permissions q
+		        WHERE q.code = 'platform:' || substring(p.code from 4)
+		   )`
+	if err := db.Exec(renameCodes).Error; err != nil {
+		return fmt.Errorf("platform engine: rename legacy eo:* permission codes: %w", err)
+	}
+	// A row whose code was already platform:* but whose module stayed "eo"
+	// comes from a partially-upgraded database; align it too.
+	if err := db.Exec(`UPDATE permissions SET module = 'platform' WHERE module = 'eo' AND code LIKE 'platform:%'`).Error; err != nil {
+		return fmt.Errorf("platform engine: align legacy permission modules: %w", err)
+	}
+	return nil
+}
+
 // renameLegacyEOTables carries a pre-rename database forward. It runs before
 // any CREATE TABLE IF NOT EXISTS below, because the order matters: create
 // first and the legacy table would be stranded beside an empty new one, with
@@ -110,6 +148,9 @@ func renameLegacyEOTables(db *gorm.DB) error {
 func MigratePlatformEngine(db *gorm.DB) error {
 	// Carry a pre-CRM-rename database forward before anything is created.
 	if err := renameLegacyEOTables(db); err != nil {
+		return err
+	}
+	if err := renameLegacyEOPermissions(db); err != nil {
 		return err
 	}
 

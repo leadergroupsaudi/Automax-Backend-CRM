@@ -395,7 +395,7 @@ func TestPlatformFileListRouteCarriesTheViewGates(t *testing.T) {
 	if _, err := app.Test(httptest.NewRequest("GET", "/platform-records/"+f.rec.ID.String()+"/files", nil)); err != nil {
 		t.Fatalf("app.Test: %v", err)
 	}
-	if len(gates.module) != 1 || gates.module[0] != "eo:view" || gates.action != models.PlatformTypePermissionView {
+	if len(gates.module) != 1 || gates.module[0] != "platform:view" || gates.action != models.PlatformTypePermissionView {
 		t.Errorf("gates = module %v, action %q; want [eo:view] and %q", gates.module, gates.action, models.PlatformTypePermissionView)
 	}
 }

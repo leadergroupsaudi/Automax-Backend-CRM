@@ -392,13 +392,13 @@ func TestSeedPlatformEngineSeedsPerTypePermissionCodes(t *testing.T) {
 
 	for _, ct := range concrete {
 		for _, action := range []string{"view", "create", "update"} {
-			code := fmt.Sprintf("eo:%s:%s", ct.Key, action)
+			code := fmt.Sprintf("platform:%s:%s", ct.Key, action)
 			var perm models.Permission
 			if err := db.Where("code = ?", code).First(&perm).Error; err != nil {
 				t.Errorf("permission %q was not seeded for concrete type %q: %v", code, ct.Key, err)
 				continue
 			}
-			if perm.Module != "eo" {
+			if perm.Module != "platform" {
 				t.Errorf("permission %q has module %q, want \"eo\" so licensing.FeatureForModule still resolves it", code, perm.Module)
 			}
 			for _, role := range []string{"admin", "executive_office"} {

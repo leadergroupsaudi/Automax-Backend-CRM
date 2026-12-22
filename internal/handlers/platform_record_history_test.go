@@ -198,7 +198,7 @@ func TestGetPlatformRecordHistoryRequiresViewCodes(t *testing.T) {
 		// The near miss: the caller holds the TYPE's view code, so a route
 		// leaning on the per-type gate alone would wave this through.
 		user := platformHistoryUser(typeView)
-		app, repo := newApp(user, "eo:update", "eo:create")
+		app, repo := newApp(user, "platform:update", "platform:create")
 		body, status := get(app)
 		if status != fiber.StatusForbidden {
 			t.Fatalf("status = %d, want 403: %s", status, body)
@@ -210,8 +210,8 @@ func TestGetPlatformRecordHistoryRequiresViewCodes(t *testing.T) {
 
 	t.Run("refused without the type's view code", func(t *testing.T) {
 		// The other near miss: eo:view plus VIEW on a DIFFERENT register.
-		user := platformHistoryUser("eo:view", models.PlatformTypePermissionCode("platform_directive", models.PlatformTypePermissionView))
-		app, repo := newApp(user, "eo:view")
+		user := platformHistoryUser("platform:view", models.PlatformTypePermissionCode("platform_directive", models.PlatformTypePermissionView))
+		app, repo := newApp(user, "platform:view")
 		body, status := get(app)
 		if status != fiber.StatusForbidden {
 			t.Fatalf("status = %d, want 403: %s", status, body)
@@ -222,8 +222,8 @@ func TestGetPlatformRecordHistoryRequiresViewCodes(t *testing.T) {
 	})
 
 	t.Run("allowed with both", func(t *testing.T) {
-		user := platformHistoryUser("eo:view", typeView)
-		app, repo := newApp(user, "eo:view")
+		user := platformHistoryUser("platform:view", typeView)
+		app, repo := newApp(user, "platform:view")
 		body, status := get(app)
 		if status != fiber.StatusOK {
 			t.Fatalf("status = %d, want 200 for a caller holding both codes: %s", status, body)
@@ -261,7 +261,7 @@ func TestGetPlatformRecordHistoryIsPagedNewestFirst(t *testing.T) {
 			rows: rows,
 		}
 		types := &platformFakeTypeRepo{byID: &models.PlatformRecordType{ID: rec.RecordTypeID, Key: platformHistoryTypeKey}}
-		return platformHistoryApp(repo, types, platformHistoryUser("eo:view", typeView), "eo:view"), repo
+		return platformHistoryApp(repo, types, platformHistoryUser("platform:view", typeView), "platform:view"), repo
 	}
 
 	get := func(app *fiber.App, query string) (string, int) {
@@ -402,7 +402,7 @@ func TestGetPlatformRecordHistoryServesDisplayNamesBesideTheIDs(t *testing.T) {
 	}
 	types := &platformFakeTypeRepo{byID: &models.PlatformRecordType{ID: rec.RecordTypeID, Key: platformHistoryTypeKey}}
 	app := platformHistoryApp(repo, types,
-		platformHistoryUser("eo:view", models.PlatformTypePermissionCode(platformHistoryTypeKey, models.PlatformTypePermissionView)), "eo:view")
+		platformHistoryUser("platform:view", models.PlatformTypePermissionCode(platformHistoryTypeKey, models.PlatformTypePermissionView)), "platform:view")
 
 	resp, err := app.Test(httptest.NewRequest("GET", "/platform-records/"+rec.ID.String()+"/history", nil))
 	if err != nil {
@@ -474,7 +474,7 @@ func TestGetPlatformRecordHistoryOnARecordWithNone(t *testing.T) {
 	}
 	types := &platformFakeTypeRepo{byID: &models.PlatformRecordType{ID: rec.RecordTypeID, Key: platformHistoryTypeKey}}
 	app := platformHistoryApp(repo, types,
-		platformHistoryUser("eo:view", models.PlatformTypePermissionCode(platformHistoryTypeKey, models.PlatformTypePermissionView)), "eo:view")
+		platformHistoryUser("platform:view", models.PlatformTypePermissionCode(platformHistoryTypeKey, models.PlatformTypePermissionView)), "platform:view")
 
 	resp, err := app.Test(httptest.NewRequest("GET", "/platform-records/"+rec.ID.String()+"/history", nil))
 	if err != nil {
@@ -533,7 +533,7 @@ func TestGetPlatformRecordHistoryHonoursRowLevelVisibility(t *testing.T) {
 			rows: platformHistoryRows(concealed, 3),
 		}
 		types := &platformFakeTypeRepo{byID: &models.PlatformRecordType{ID: concealed.RecordTypeID, Key: platformHistoryTypeKey}}
-		return platformHistoryApp(repo, types, platformHistoryUser("eo:view", typeView), "eo:view"), repo
+		return platformHistoryApp(repo, types, platformHistoryUser("platform:view", typeView), "platform:view"), repo
 	}
 
 	get := func(app *fiber.App, id string) (string, int) {
@@ -632,7 +632,7 @@ func TestGetPlatformRecordHistoryDoesNotServeTheValuesDiffs(t *testing.T) {
 	}
 	types := &platformFakeTypeRepo{byID: &models.PlatformRecordType{ID: rec.RecordTypeID, Key: platformHistoryTypeKey}}
 	app := platformHistoryApp(repo, types,
-		platformHistoryUser("eo:view", models.PlatformTypePermissionCode(platformHistoryTypeKey, models.PlatformTypePermissionView)), "eo:view")
+		platformHistoryUser("platform:view", models.PlatformTypePermissionCode(platformHistoryTypeKey, models.PlatformTypePermissionView)), "platform:view")
 
 	resp, err := app.Test(httptest.NewRequest("GET", "/platform-records/"+rec.ID.String()+"/history", nil))
 	if err != nil {

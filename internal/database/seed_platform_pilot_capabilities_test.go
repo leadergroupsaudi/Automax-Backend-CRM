@@ -78,7 +78,7 @@ func TestEoEveryConcreteTypeHasItsThreePermissions(t *testing.T) {
 
 	for _, ct := range concrete {
 		for _, action := range platformCapTypePermissionActions {
-			code := fmt.Sprintf("eo:%s:%s", ct.Key, action)
+			code := fmt.Sprintf("platform:%s:%s", ct.Key, action)
 			t.Run(code, func(t *testing.T) {
 				var perm models.Permission
 				if err := db.Where("code = ?", code).First(&perm).Error; err != nil {
@@ -87,8 +87,8 @@ func TestEoEveryConcreteTypeHasItsThreePermissions(t *testing.T) {
 				// licensing/catalog_test.go resolves a permission to its
 				// catalogued feature through the module, so a per-type code
 				// under any other module is a code the licence does not cover.
-				if perm.Module != "eo" {
-					t.Errorf("module %q, want %q", perm.Module, "eo")
+				if perm.Module != "platform" {
+					t.Errorf("module %q, want %q", perm.Module, "platform")
 				}
 				for _, roleCode := range []string{"admin", "executive_office"} {
 					if !held[roleCode][code] {
@@ -113,7 +113,7 @@ func TestEoEveryConcreteTypeHasItsThreePermissions(t *testing.T) {
 // holds filters nothing.
 //
 // Mutation that makes it fail: spell the Code in platformSeedTypePermissions by
-// hand again (fmt.Sprintf("eo:%s:%s", …)) and change one character of it.
+// hand again (fmt.Sprintf("platform:%s:%s", …)) and change one character of it.
 func TestEoPerTypePermissionCodesAreTheCodesTheGateBuilds(t *testing.T) {
 	db := platformPilotDB(t)
 	seedPlatformPilot(db)
@@ -127,7 +127,7 @@ func TestEoPerTypePermissionCodesAreTheCodesTheGateBuilds(t *testing.T) {
 	}
 
 	var perms []models.Permission
-	if err := db.Where("module = ?", "eo").Order("code").Find(&perms).Error; err != nil {
+	if err := db.Where("module = ?", "platform").Order("code").Find(&perms).Error; err != nil {
 		t.Fatalf("read the eo permissions: %v", err)
 	}
 	seeded := map[string]models.Permission{}
@@ -184,7 +184,7 @@ func TestEoPerTypePermissionDescriptionsSayTheyAreEnforced(t *testing.T) {
 	seedPlatformPilot(db)
 
 	var perms []models.Permission
-	if err := db.Where("module = ? AND code LIKE ?", "eo", "eo:eo\\_%").Order("code").Find(&perms).Error; err != nil {
+	if err := db.Where("module = ? AND code LIKE ?", "platform", "platform:eo\\_%").Order("code").Find(&perms).Error; err != nil {
 		t.Fatalf("read the per-type permissions: %v", err)
 	}
 	if len(perms) == 0 {
@@ -234,7 +234,7 @@ func TestEoStaleInertDescriptionsAreRefreshedByTheRealSeed(t *testing.T) {
 	seedPlatformPilot(db)
 
 	var row models.Permission
-	if err := db.Where("code LIKE ?", "eo:eo\\_%").Order("code").First(&row).Error; err != nil {
+	if err := db.Where("code LIKE ?", "platform:eo\\_%").Order("code").First(&row).Error; err != nil {
 		t.Fatalf("read a per-type permission: %v", err)
 	}
 	fresh := row.Description
@@ -312,7 +312,7 @@ func TestEoSeedDoesNotRevertAnAdministratorsDescriptionEdit(t *testing.T) {
 		seedPlatformPilot(db)
 
 		var row models.Permission
-		if err := db.Where("code LIKE ?", "eo:eo\\_%").Order("code").First(&row).Error; err != nil {
+		if err := db.Where("code LIKE ?", "platform:eo\\_%").Order("code").First(&row).Error; err != nil {
 			t.Fatalf("read a per-type permission: %v", err)
 		}
 		freshAr := row.DescriptionAr
@@ -355,7 +355,7 @@ func TestEoSeedDoesNotRevertAnAdministratorsDescriptionEdit(t *testing.T) {
 		seedPlatformPilot(db)
 
 		var row models.Permission
-		if err := db.Where("code LIKE ?", "eo:eo\\_%").Order("code").First(&row).Error; err != nil {
+		if err := db.Where("code LIKE ?", "platform:eo\\_%").Order("code").First(&row).Error; err != nil {
 			t.Fatalf("read a per-type permission: %v", err)
 		}
 		freshAr := row.DescriptionAr
@@ -997,7 +997,7 @@ func TestEoReportPilotObligationsLogsATypeWithNoLiveCodes(t *testing.T) {
 	got := buf.String()
 	for _, want := range []string{
 		`record type "platform_objection" has NO live per-type permission code`,
-		"eo:platform_objection:view",
+		"platform:platform_objection:view",
 		"only a super admin can see its records",
 	} {
 		if !strings.Contains(got, want) {

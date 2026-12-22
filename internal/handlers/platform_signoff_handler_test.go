@@ -267,7 +267,7 @@ const (
 // the day the database was created.
 func TestPlatformSignoffListsUntranslatedLabels(t *testing.T) {
 	db := platformSignoffTestDB(t)
-	app := platformSignoffApp(db, platformSignoffActor(t, db), "eo:types:manage")
+	app := platformSignoffApp(db, platformSignoffActor(t, db), "platform:types:manage")
 
 	body := platformSignoffGet(t, app)
 	if got := len(body.Data.UntranslatedLabels); got != platformSignoffSeededLabels {
@@ -302,7 +302,7 @@ func TestPlatformSignoffListsUntranslatedLabels(t *testing.T) {
 // off.
 func TestPlatformSignoffListsUnconfirmedStates(t *testing.T) {
 	db := platformSignoffTestDB(t)
-	app := platformSignoffApp(db, platformSignoffActor(t, db), "eo:types:manage")
+	app := platformSignoffApp(db, platformSignoffActor(t, db), "platform:types:manage")
 
 	body := platformSignoffGet(t, app)
 	if got := len(body.Data.UnconfirmedStates); got != platformSignoffSeededStates {
@@ -330,7 +330,7 @@ func TestPlatformSignoffListsUnconfirmedStates(t *testing.T) {
 // one neighbour would pass against a clear-all.
 func TestPlatformSignoffDischargeClearsOnlyNamedRows(t *testing.T) {
 	db := platformSignoffTestDB(t)
-	app := platformSignoffApp(db, platformSignoffActor(t, db), "eo:types:manage")
+	app := platformSignoffApp(db, platformSignoffActor(t, db), "platform:types:manage")
 
 	before := platformSignoffGet(t, app)
 	target := before.Data.UntranslatedLabels[0]
@@ -384,7 +384,7 @@ func TestPlatformSignoffDischargeClearsOnlyNamedRows(t *testing.T) {
 func TestPlatformSignoffDischargeIsAudited(t *testing.T) {
 	db := platformSignoffTestDB(t)
 	actor := platformSignoffActor(t, db)
-	app := platformSignoffApp(db, actor, "eo:types:manage")
+	app := platformSignoffApp(db, actor, "platform:types:manage")
 
 	before := platformSignoffGet(t, app)
 	target := before.Data.UntranslatedLabels[0]
@@ -443,8 +443,8 @@ func TestPlatformSignoffDischargeIsAudited(t *testing.T) {
 func TestPlatformSignoffRequiresTypesManage(t *testing.T) {
 	db := platformSignoffTestDB(t)
 	actor := platformSignoffActor(t, db)
-	viewer := platformSignoffApp(db, actor, "eo:view")
-	manager := platformSignoffApp(db, actor, "eo:types:manage")
+	viewer := platformSignoffApp(db, actor, "platform:view")
+	manager := platformSignoffApp(db, actor, "platform:types:manage")
 
 	cases := []struct {
 		name, method, path, body string
@@ -488,7 +488,7 @@ func TestPlatformSignoffRequiresTypesManage(t *testing.T) {
 // while the configuration moved underneath it.
 func TestPlatformSignoffSeesATypeAddedAfterTheSeed(t *testing.T) {
 	db := platformSignoffTestDB(t)
-	app := platformSignoffApp(db, platformSignoffActor(t, db), "eo:types:manage")
+	app := platformSignoffApp(db, platformSignoffActor(t, db), "platform:types:manage")
 
 	before := platformSignoffGet(t, app)
 
@@ -540,7 +540,7 @@ func TestPlatformSignoffSeesATypeAddedAfterTheSeed(t *testing.T) {
 // would discharge rows while the operator believed the whole batch had failed.
 func TestPlatformSignoffDischargeRefusesWhatItCannotIdentify(t *testing.T) {
 	db := platformSignoffTestDB(t)
-	app := platformSignoffApp(db, platformSignoffActor(t, db), "eo:types:manage")
+	app := platformSignoffApp(db, platformSignoffActor(t, db), "platform:types:manage")
 
 	before := platformSignoffGet(t, app)
 	real := before.Data.UntranslatedLabels[0].ID
@@ -591,7 +591,7 @@ func TestPlatformSignoffDischargeRefusesWhatItCannotIdentify(t *testing.T) {
 // a workflow state under a deleted workflow.
 func TestPlatformSignoffDischargeNeverCallsAMarkedRowClear(t *testing.T) {
 	db := platformSignoffTestDB(t)
-	app := platformSignoffApp(db, platformSignoffActor(t, db), "eo:types:manage")
+	app := platformSignoffApp(db, platformSignoffActor(t, db), "platform:types:manage")
 
 	before := platformSignoffGet(t, app)
 	label := before.Data.UntranslatedLabels[0]
@@ -650,7 +650,7 @@ func TestPlatformSignoffDischargeNeverCallsAMarkedRowClear(t *testing.T) {
 // all-or-nothing contract has no exception for an id that happens to be zero.
 func TestPlatformSignoffDischargeRefusesTheZeroUUID(t *testing.T) {
 	db := platformSignoffTestDB(t)
-	app := platformSignoffApp(db, platformSignoffActor(t, db), "eo:types:manage")
+	app := platformSignoffApp(db, platformSignoffActor(t, db), "platform:types:manage")
 
 	before := platformSignoffGet(t, app)
 	real := before.Data.UntranslatedLabels[0].ID
@@ -682,7 +682,7 @@ func TestPlatformSignoffDischargeRefusesTheZeroUUID(t *testing.T) {
 // pair cannot all pass without a real rollback.
 func TestPlatformSignoffDischargeIsAtomicAcrossBuckets(t *testing.T) {
 	db := platformSignoffTestDB(t)
-	app := platformSignoffApp(db, platformSignoffActor(t, db), "eo:types:manage")
+	app := platformSignoffApp(db, platformSignoffActor(t, db), "platform:types:manage")
 
 	before := platformSignoffGet(t, app)
 	label := before.Data.UntranslatedLabels[0].ID
@@ -759,7 +759,7 @@ func TestPlatformSignoffDischargeIsAtomicAcrossBuckets(t *testing.T) {
 // would prove nothing.
 func TestPlatformSignoffDischargeRefusesAnIDSentInTheWrongBucket(t *testing.T) {
 	db := platformSignoffTestDB(t)
-	app := platformSignoffApp(db, platformSignoffActor(t, db), "eo:types:manage")
+	app := platformSignoffApp(db, platformSignoffActor(t, db), "platform:types:manage")
 
 	before := platformSignoffGet(t, app)
 	state := before.Data.UnconfirmedStates[0].ID

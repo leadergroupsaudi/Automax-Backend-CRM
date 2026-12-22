@@ -1718,7 +1718,7 @@ func TestPlatformFolderCallCarriesTheActingUserAndWorkspace(t *testing.T) {
 	defer srv.Close()
 
 	client := storage.NewHTTPDocumentaClient(config.DocumentaConfig{
-		BaseURL: srv.URL, ClientID: "eo", ClientSecret: "secret", WorkspaceName: "ignored-by-the-constructor",
+		BaseURL: srv.URL, ClientID: "platform", ClientSecret: "secret", WorkspaceName: "ignored-by-the-constructor",
 	}, nil)
 
 	f := platformNewSvcFixture(t)

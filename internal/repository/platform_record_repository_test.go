@@ -712,15 +712,15 @@ func TestPlatformRecordListFiltersByTypePermission(t *testing.T) {
 		}
 	}
 
-	list("directives only", platformHolderOf("eo:view", view("platform_directive")), "DIR-1", "DIR-2")
-	list("decisions only", platformHolderOf("eo:view", view("platform_decision_record")), "DEC-1")
+	list("directives only", platformHolderOf("platform:view", view("platform_directive")), "DIR-1", "DIR-2")
+	list("decisions only", platformHolderOf("platform:view", view("platform_decision_record")), "DEC-1")
 	list("both types", platformHolderOf(view("platform_directive"), view("platform_decision_record")), "DEC-1", "DIR-1", "DIR-2")
 
 	// The module-level code is not a per-type grant. A caller holding eo:view
-	// and nothing else sees an EMPTY register, not the whole of it: "eo:view"
+	// and nothing else sees an EMPTY register, not the whole of it: "platform:view"
 	// ends with ":view", and reading it as a type key called "view" is the one
 	// way this filter silently matches everything.
-	list("module-level code alone", platformHolderOf("eo:view"), nil...)
+	list("module-level code alone", platformHolderOf("platform:view"), nil...)
 	list("no codes at all", platformHolderOf(), nil...)
 
 	// Holding update does not confer view.
@@ -802,7 +802,7 @@ func TestPlatformRecordListTypePermissionSurvivesTypeDeletion(t *testing.T) {
 		t.Errorf("holder sees %v total %d, want [DIR-1]", refs, total)
 	}
 
-	stranger := platformHolderOf("eo:view")
+	stranger := platformHolderOf("platform:view")
 	got, total, err = repo.List(ctx, &stranger)
 	if err != nil {
 		t.Fatalf("list as stranger: %v", err)

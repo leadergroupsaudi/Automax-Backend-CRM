@@ -223,7 +223,7 @@ func (f *platformPilotFixture) platformPilotWorkflow(t *testing.T, ty *models.Pl
 	t.Helper()
 	wf := models.Workflow{
 		ID: uuid.New(), Name: "Test " + ty.Key, Code: "test_" + ty.Key,
-		RecordType: "eo", RecordTypeID: &ty.ID, IsActive: true,
+		RecordType: "platform", RecordTypeID: &ty.ID, IsActive: true,
 	}
 	if err := f.db.Create(&wf).Error; err != nil {
 		t.Fatalf("create workflow for %q: %v", ty.Key, err)

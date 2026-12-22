@@ -742,10 +742,10 @@ func platformSeedOnePilotWorkflow(tx *gorm.DB, spec platformWorkflowSpec, roles 
 			// 500 characters: the derivation is the long form and lives in
 			// this file, which the description points at.
 			Description: "DERIVED FROM THE CLIENT FIELD MATRIX, NOT FROM AN APPROVED CFF. Every state and transition is marked platform_client_unconfirmed; see database.platformPilotWorkflows for what each step was derived from.",
-			// "eo", never "all" or "both": the incident product's workflow
+			// "platform", never "all" or "both": the incident product's workflow
 			// queries match on the record_type STRING and treat those two as
 			// wildcards, which would hand an Platform type an incident workflow.
-			RecordType:   "eo",
+			RecordType:   "platform",
 			RecordTypeID: &ty.ID,
 			IsActive:     true,
 			IsDefault:    false,

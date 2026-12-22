@@ -422,7 +422,7 @@ func platformSeedSmokeLinkType(db *gorm.DB, parentTypeID, childTypeID uuid.UUID)
 
 // platformSeedSmokeWorkflow writes one two-state workflow (open -> closed) bound to a
 // record type by RecordTypeID, which is the ONLY thing
-// services.ResolveWorkflowForType matches on. RecordType is set to "eo" and
+// services.ResolveWorkflowForType matches on. RecordType is set to "platform" and
 // IsDefault to false so the incident product's workflow queries — which match
 // record_type against 'incident', 'both' and 'all' — never see it.
 //
@@ -435,7 +435,7 @@ func platformSeedSmokeWorkflow(db *gorm.DB, t *models.PlatformRecordType, code, 
 		NameAr:       t.NameAr,
 		Code:         code,
 		Description:  "Smoke lifecycle for " + t.Name + ": Open -> Closed.",
-		RecordType:   "eo",
+		RecordType:   "platform",
 		RecordTypeID: &t.ID,
 		IsActive:     true,
 		IsDefault:    false,
@@ -649,7 +649,7 @@ func platformLogTypesWithNoLiveCodes(db *gorm.DB) {
 // platformPermissionModule is the permissions.module value every Platform permission
 // carries, module-level and per-type alike; licensing.FeatureForModule
 // resolves it to the platform_engine feature.
-const platformPermissionModule = "eo"
+const platformPermissionModule = "platform"
 
 // platformIsPlatformPerTypeCode answers whether a permission code is one of the per-type
 // codes (eo:<type_key>:view|create|update) rather than a module-level one
@@ -658,7 +658,7 @@ const platformPermissionModule = "eo"
 // It asks models.PlatformTypeKeysFromPermissionCodes — the SAME inverse the
 // register's filter uses — rather than re-deriving the spelling here, because
 // a second spelling of the code format is the defect the filter's own comment
-// records. In particular "eo:view" is not a grant on a type called "view",
+// records. In particular "platform:view" is not a grant on a type called "view",
 // and that is decided there, once.
 func platformIsPlatformPerTypeCode(code string) bool {
 	for _, a := range models.PlatformTypePermissionActions {
@@ -719,7 +719,7 @@ func platformLogRolesWithNoTypeCodes(db *gorm.DB) {
 			// The Platform permissions are identified by their MODULE, which
 			// both the module-level rows (postgres.go) and the per-type
 			// rows (models.PlatformTypePermissionsFor) carry as the literal
-			// "eo" — the same column licensing.FeatureForModule resolves.
+			// "platform" — the same column licensing.FeatureForModule resolves.
 			if !p.IsActive || p.Module != platformPermissionModule {
 				continue
 			}
@@ -791,7 +791,7 @@ func platformTypePermissionIsStale(p models.Permission) bool {
 // these gate individual types. They are seeded rather than generated at
 // runtime because permissions are a seeded table — licensing/catalog_test.go
 // asserts that every module a catalogued feature names is seeded — and every
-// one of them carries the literal Module: "eo" so licensing.FeatureForModule
+// one of them carries the literal Module: "platform" so licensing.FeatureForModule
 // keeps resolving them to the platform_engine feature.
 //
 // It is here, and not in postgres.go's retro-fit block, purely because of

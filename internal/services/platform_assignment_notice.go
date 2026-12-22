@@ -72,11 +72,11 @@ func (n *platformAssignmentNotifier) Notify(ctx context.Context, typeKey string,
 	go func() {
 		defer func() {
 			if p := recover(); p != nil {
-				log.Printf("eo: record %s: assignment notice panicked: %v", snapshot.Reference, p)
+				log.Printf("platform: record %s: assignment notice panicked: %v", snapshot.Reference, p)
 			}
 		}()
 		if err := n.send(context.WithoutCancel(ctx), typeKey, spec, before, after, &snapshot, actor); err != nil {
-			log.Printf("eo: record %s: assignment notice failed: %v", snapshot.Reference, err)
+			log.Printf("platform: record %s: assignment notice failed: %v", snapshot.Reference, err)
 		}
 	}()
 }
@@ -104,7 +104,7 @@ func (n *platformAssignmentNotifier) send(ctx context.Context, typeKey string, s
 	if bodyID != nil {
 		d, err := n.depts.FindByID(ctx, *bodyID)
 		if err != nil || d == nil {
-			log.Printf("eo: record %s: assigned body %s not found: %v", rec.Reference, *bodyID, err)
+			log.Printf("platform: record %s: assigned body %s not found: %v", rec.Reference, *bodyID, err)
 		} else {
 			body = d
 		}
@@ -113,7 +113,7 @@ func (n *platformAssignmentNotifier) send(ctx context.Context, typeKey string, s
 	recipients := platformNoticeRecipients{seen: map[string]bool{}}
 	if newBody && body != nil {
 		if body.ManagerID == nil {
-			log.Printf("eo: record %s: assigned body %q has no manager to notify", rec.Reference, body.Name)
+			log.Printf("platform: record %s: assigned body %q has no manager to notify", rec.Reference, body.Name)
 		} else {
 			recipients.add(ctx, n.users, *body.ManagerID)
 		}
@@ -144,11 +144,11 @@ func (n *platformAssignmentNotifier) send(ctx context.Context, typeKey string, s
 	}
 	if res != nil && len(res.InboxLogIDs) > 0 {
 		if err := n.sender.SetArContentOnLogs(ctx, res.InboxLogIDs, subjectAr, bodyAr); err != nil {
-			log.Printf("eo: record %s: assignment notice Arabic text not stored: %v", rec.Reference, err)
+			log.Printf("platform: record %s: assignment notice Arabic text not stored: %v", rec.Reference, err)
 		}
 	}
 	platformLinkNotice(ctx, n.sender, res, typeKey, rec)
-	log.Printf("eo: record %s: assignment notice sent to %d recipient(s)", rec.Reference, len(recipients.emails))
+	log.Printf("platform: record %s: assignment notice sent to %d recipient(s)", rec.Reference, len(recipients.emails))
 	return nil
 }
 
@@ -206,7 +206,7 @@ type platformNoticeRecipients struct {
 func (r *platformNoticeRecipients) add(ctx context.Context, users repository.UserRepository, id uuid.UUID) {
 	u, err := users.FindByID(ctx, id)
 	if err != nil || u == nil {
-		log.Printf("eo: assignment notice: user %s not found: %v", id, err)
+		log.Printf("platform: assignment notice: user %s not found: %v", id, err)
 		return
 	}
 	if !u.IsActive {

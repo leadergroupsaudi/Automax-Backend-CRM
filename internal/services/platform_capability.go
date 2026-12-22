@@ -80,12 +80,12 @@ func newPlatformCapabilityRegistry() *platformCapabilityRegistry {
 
 func (r *platformCapabilityRegistry) register(c Capability) {
 	if c == nil || c.Key() == "" {
-		panic("eo: RegisterCapability: a capability needs a key")
+		panic("platform: RegisterCapability: a capability needs a key")
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.sealed {
-		panic(fmt.Sprintf("eo: RegisterCapability: %q arrives after RegisterPlatformCapabilities sealed the registry. "+
+		panic(fmt.Sprintf("platform: RegisterCapability: %q arrives after RegisterPlatformCapabilities sealed the registry. "+
 			"Every capability is registered there, at the top of cmd/server/main.go, BEFORE database.Connect, "+
 			"so that none can be constructed holding a POOLED repository: three of a capability's four record "+
 			"hooks run inside a transaction that holds a FOR UPDATE row lock, and a pooled read taken there "+
@@ -93,7 +93,7 @@ func (r *platformCapabilityRegistry) register(c Capability) {
 			"read other records through the PlatformCapabilityReader the engine hands each hook.", c.Key()))
 	}
 	if _, dup := r.caps[c.Key()]; dup {
-		panic(fmt.Sprintf("eo: RegisterCapability: %q is already registered", c.Key()))
+		panic(fmt.Sprintf("platform: RegisterCapability: %q is already registered", c.Key()))
 	}
 	r.caps[c.Key()] = c
 }

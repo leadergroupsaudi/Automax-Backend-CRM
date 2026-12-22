@@ -256,7 +256,7 @@ func (s *platformTransitionService) completionOwner(ctx context.Context, rec *mo
 		if cfg, ok := platformCapabilityConfig(caps, PlatformCompletionRollupKey); ok {
 			conf, err := platformParseCompletion(cfg)
 			if err != nil {
-				log.Printf("eo: record %s: %v", cur.Reference, err)
+				log.Printf("platform: record %s: %v", cur.Reference, err)
 				return nil, conf, false
 			}
 			return cur, conf, true
@@ -284,7 +284,7 @@ func (s *platformTransitionService) refreshCompletion(ctx context.Context, rec *
 	read := platformNewCapabilityReader(s.records, s.types)
 	work, err := read.Children(ctx, owner.ID, conf.WorkTypeKey)
 	if err != nil {
-		log.Printf("eo: record %s: completion roll-up: %v", owner.Reference, err)
+		log.Printf("platform: record %s: completion roll-up: %v", owner.Reference, err)
 		return
 	}
 	updates := map[uuid.UUID]map[string]any{}
@@ -294,7 +294,7 @@ func (s *platformTransitionService) refreshCompletion(ctx context.Context, rec *
 	for i := range work {
 		tasks, err := read.Children(ctx, work[i].ID, conf.TaskTypeKey)
 		if err != nil {
-			log.Printf("eo: record %s: completion roll-up: %v", owner.Reference, err)
+			log.Printf("platform: record %s: completion roll-up: %v", owner.Reference, err)
 			return
 		}
 		allTasks = append(allTasks, tasks...)
@@ -320,7 +320,7 @@ func (s *platformTransitionService) refreshCompletion(ctx context.Context, rec *
 	if conf.PlanTypeKey != "" {
 		plans, err := read.Children(ctx, owner.ID, conf.PlanTypeKey)
 		if err != nil {
-			log.Printf("eo: record %s: completion roll-up: %v", owner.Reference, err)
+			log.Printf("platform: record %s: completion roll-up: %v", owner.Reference, err)
 			return
 		}
 		if conf.PlanProgressKey != "" {
@@ -376,7 +376,7 @@ func (s *platformTransitionService) refreshCompletion(ctx context.Context, rec *
 		return nil
 	})
 	if err != nil {
-		log.Printf("eo: record %s: completion roll-up not stored: %v", owner.Reference, err)
+		log.Printf("platform: record %s: completion roll-up not stored: %v", owner.Reference, err)
 	}
 }
 
@@ -399,7 +399,7 @@ func (s *platformRecordService) createPrimaryAssignment(ctx context.Context, cap
 	}
 	conf, err := platformParsePrimaryAssignment(cfg)
 	if err != nil {
-		log.Printf("eo: record %s: %v", rec.Reference, err)
+		log.Printf("platform: record %s: %v", rec.Reference, err)
 		return
 	}
 	body := platformIDString(platformFlattenStored(rec)[conf.BodyKey])
@@ -408,7 +408,7 @@ func (s *platformRecordService) createPrimaryAssignment(ctx context.Context, cap
 	}
 	at, err := s.types.GetByKey(ctx, conf.AssignmentTypeKey)
 	if err != nil || at == nil {
-		log.Printf("eo: record %s: primary assignment: no record type %q: %v", rec.Reference, conf.AssignmentTypeKey, err)
+		log.Printf("platform: record %s: primary assignment: no record type %q: %v", rec.Reference, conf.AssignmentTypeKey, err)
 		return
 	}
 	values := map[string]any{
@@ -426,6 +426,6 @@ func (s *platformRecordService) createPrimaryAssignment(ctx context.Context, cap
 	if _, err := s.create(ctx, &models.PlatformRecordCreateRequest{
 		RecordTypeID: at.ID, ParentRecordID: &parentID, ParentLinkTypeKey: conf.LinkTypeKey, Values: values,
 	}, actor); err != nil {
-		log.Printf("eo: record %s: the primary assignment was not created: %v", rec.Reference, err)
+		log.Printf("platform: record %s: the primary assignment was not created: %v", rec.Reference, err)
 	}
 }

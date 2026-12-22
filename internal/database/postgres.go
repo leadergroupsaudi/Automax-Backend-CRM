@@ -741,12 +741,12 @@ func slugifyCategoryCode(s string) string {
 // the one platformLogRolesWithNoTypeCodes reports on every boot: the module code
 // passes the route guard, the missing per-type code empties the register.
 var platformModulePermissions = []models.Permission{
-	{Name: "EO View Records", Code: "eo:view", Module: "eo", Action: "view", ActionAr: "عرض", Description: "View executive-office records"},
-	{Name: "EO Create Records", Code: "eo:create", Module: "eo", Action: "create", ActionAr: "إنشاء", Description: "Create executive-office records"},
-	{Name: "EO Update Records", Code: "eo:update", Module: "eo", Action: "update", ActionAr: "تحديث", Description: "Update executive-office records"},
-	{Name: "EO Delete Records", Code: "eo:delete", Module: "eo", Action: "delete", ActionAr: "حذف", Description: "Delete executive-office records"},
-	{Name: "EO Transition Records", Code: "eo:transition", Module: "eo", Action: "transition", ActionAr: "نقل", Description: "Move executive-office records between workflow stages"},
-	{Name: "EO Manage Record Types", Code: "eo:types:manage", Module: "eo", Action: "types:manage", ActionAr: "إدارة الأنواع", Description: "Create and configure executive-office record types"},
+	{Name: "EO View Records", Code: "platform:view", Module: "platform", Action: "view", ActionAr: "عرض", Description: "View executive-office records"},
+	{Name: "EO Create Records", Code: "platform:create", Module: "platform", Action: "create", ActionAr: "إنشاء", Description: "Create executive-office records"},
+	{Name: "EO Update Records", Code: "platform:update", Module: "platform", Action: "update", ActionAr: "تحديث", Description: "Update executive-office records"},
+	{Name: "EO Delete Records", Code: "platform:delete", Module: "platform", Action: "delete", ActionAr: "حذف", Description: "Delete executive-office records"},
+	{Name: "EO Transition Records", Code: "platform:transition", Module: "platform", Action: "transition", ActionAr: "نقل", Description: "Move executive-office records between workflow stages"},
+	{Name: "EO Manage Record Types", Code: "platform:types:manage", Module: "platform", Action: "types:manage", ActionAr: "إدارة الأنواع", Description: "Create and configure executive-office record types"},
 	// Oversight (decided with the client, 2026-11-25): lifts the row-level
 	// body restriction (visible_to) inside the registers the holder may already
 	// reach, on EVERY path that builds a record filter, including the lookup
@@ -754,8 +754,8 @@ var platformModulePermissions = []models.Permission{
 	// code). It grants NO register: the per-type eo:<type_key>:view code is
 	// still required, and writing still needs the update codes. The code is
 	// seeded live and is not renamed. See models.PlatformPermissionViewAllBodies.
-	{Name: "EO Records of Every Classification", Code: models.PlatformPermissionViewAllClassifications, Module: "eo", Action: "records:view_all_classifications", ActionAr: "عرض السجلات بجميع درجات التصنيف", Description: "Sees executive-office records of every classification, Highly confidential included, inside the registers the holder already has a per-type code for (grants no register and no write ability)"},
-	{Name: "EO Records Across Bodies (Oversight)", Code: models.PlatformPermissionViewAllBodies, Module: "eo", Action: "records:view_all_bodies", ActionAr: "عرض السجلات عبر الجهات", Description: "Lifts the restriction to other bodies' executive-office records on every path that builds a record filter, including finding a record to update, inside the registers the holder already has a per-type code for (grants no register and no write ability)"},
+	{Name: "EO Records of Every Classification", Code: models.PlatformPermissionViewAllClassifications, Module: "platform", Action: "records:view_all_classifications", ActionAr: "عرض السجلات بجميع درجات التصنيف", Description: "Sees executive-office records of every classification, Highly confidential included, inside the registers the holder already has a per-type code for (grants no register and no write ability)"},
+	{Name: "EO Records Across Bodies (Oversight)", Code: models.PlatformPermissionViewAllBodies, Module: "platform", Action: "records:view_all_bodies", ActionAr: "عرض السجلات عبر الجهات", Description: "Lifts the restriction to other bodies' executive-office records on every path that builds a record filter, including finding a record to update, inside the registers the holder already has a per-type code for (grants no register and no write ability)"},
 }
 
 // platformSeededRole is one Platform platform role as Seed creates it.
@@ -771,7 +771,7 @@ type platformSeededRole struct {
 // grants them eo:<type_key>:view. That is the client's decision and the seed
 // does not take it — it announces it, on every boot, through
 // platformLogRolesWithNoTypeCodes.
-var platformParticipantPerms = []string{"eo:view", "eo:update", "eo:transition"}
+var platformParticipantPerms = []string{"platform:view", "platform:update", "platform:transition"}
 
 // platformSeededRoles is the Platform platform's role table. Roles are data: created only
 // when absent, never touched afterwards, so a configured role keeps its
@@ -782,13 +782,13 @@ var platformParticipantPerms = []string{"eo:view", "eo:update", "eo:transition"}
 // WithNoPerTypeCodes can seed the REAL roles: a test that wrote its own copy
 // would keep passing after this table changed.
 var platformSeededRoles = []platformSeededRole{
-	{"executive_office", "Executive Office", "المكتب التنفيذي", "Office staff who operate and transition executive-office records", "موظفو المكتب الذين يديرون السجلات وينقلونها بين المراحل", []string{"eo:view", "eo:create", "eo:update", "eo:delete", "eo:transition"}},
+	{"executive_office", "Executive Office", "المكتب التنفيذي", "Office staff who operate and transition executive-office records", "موظفو المكتب الذين يديرون السجلات وينقلونها بين المراحل", []string{"platform:view", "platform:create", "platform:update", "platform:delete", "platform:transition"}},
 	{"head_of_office", "Head of Office", "رئيس المكتب", "Oversees executive-office records", "يشرف على سجلات المكتب التنفيذي", platformParticipantPerms},
 	{"public_relations", "Public Relations", "العلاقات العامة", "Public relations participant in executive-office records", "مشارك من العلاقات العامة في سجلات المكتب التنفيذي", platformParticipantPerms},
 	{"protocol", "Protocol", "المراسم", "Protocol participant in executive-office records", "مشارك من المراسم في سجلات المكتب التنفيذي", platformParticipantPerms},
 	{"department_user", "Department User", "مستخدم الإدارة", "Department participant in executive-office records", "مشارك من الإدارة في سجلات المكتب التنفيذي", platformParticipantPerms},
 	{"escalation_manager", "Escalation Manager", "مدير التصعيد", "Handles escalated executive-office records", "يتعامل مع سجلات المكتب التنفيذي المصعّدة", platformParticipantPerms},
-	{"platform_admin", "EO Administrator", "مسؤول المكتب التنفيذي", "Administers executive-office record types", "يدير أنواع سجلات المكتب التنفيذي", []string{"eo:view", "eo:types:manage"}},
+	{"platform_admin", "EO Administrator", "مسؤول المكتب التنفيذي", "Administers executive-office record types", "يدير أنواع سجلات المكتب التنفيذي", []string{"platform:view", "platform:types:manage"}},
 }
 
 func Seed(db *gorm.DB, cfg *config.Config) error {
@@ -1140,7 +1140,7 @@ func Seed(db *gorm.DB, cfg *config.Config) error {
 
 	// Ensure the admin role has the Platform platform permissions on existing databases.
 	var platformPerms []models.Permission
-	db.Where("module = ?", "eo").Find(&platformPerms)
+	db.Where("module = ?", "platform").Find(&platformPerms)
 	if len(platformPerms) > 0 {
 		db.Model(&adminRole).Association("Permissions").Append(platformPerms)
 	}
@@ -1194,7 +1194,7 @@ func Seed(db *gorm.DB, cfg *config.Config) error {
 	result = db.Where("code = ?", "manager").First(&managerRole)
 	if result.Error == gorm.ErrRecordNotFound {
 		var managerPerms []models.Permission
-		db.Where("action IN ? AND module <> ?", []string{"view", "create", "update", "delete", "assign", "approve"}, "eo").Find(&managerPerms) // EO records are restricted to the EO roles
+		db.Where("action IN ? AND module <> ?", []string{"view", "create", "update", "delete", "assign", "approve"}, "platform").Find(&managerPerms) // EO records are restricted to the EO roles
 		// targets:reject uses action "reject" (mirroring perf:reject), which
 		// isn't in the action list above — without this, splitting Reject out
 		// of targets:approve into its own permission would silently take away
@@ -1214,7 +1214,7 @@ func Seed(db *gorm.DB, cfg *config.Config) error {
 		db.Create(&managerRole)
 	} else if db.Model(&managerRole).Association("Permissions").Count() == 0 {
 		var managerPerms []models.Permission
-		db.Where("action IN ? AND module <> ?", []string{"view", "create", "update", "delete", "assign", "approve"}, "eo").Find(&managerPerms) // EO records are restricted to the EO roles
+		db.Where("action IN ? AND module <> ?", []string{"view", "create", "update", "delete", "assign", "approve"}, "platform").Find(&managerPerms) // EO records are restricted to the EO roles
 		var managerRejectPerm models.Permission
 		if db.Where("code = ?", "targets:reject").First(&managerRejectPerm).Error == nil {
 			managerPerms = append(managerPerms, managerRejectPerm)

@@ -226,7 +226,7 @@ func platformGrantSupportRequestToDepartmentUsers(tx *gorm.DB) error {
 		return nil
 	}
 	codes := []string{
-		"eo:create",
+		"platform:create",
 		models.PlatformTypePermissionCode(platformSupportRequestTypeKey, models.PlatformTypePermissionView),
 		models.PlatformTypePermissionCode(platformSupportRequestTypeKey, models.PlatformTypePermissionCreate),
 		models.PlatformTypePermissionCode(platformSupportRequestTypeKey, models.PlatformTypePermissionUpdate),

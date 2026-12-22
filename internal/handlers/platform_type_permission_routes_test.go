@@ -61,17 +61,17 @@ func TestPlatformRecordRoutesCarryThePerTypeGate(t *testing.T) {
 		wantModule []string
 		wantAction string
 	}{
-		{"Create", "POST", "/platform-records", []string{"eo:create"}, models.PlatformTypePermissionCreate},
-		{"List", "GET", "/platform-records", []string{"eo:view"}, ""},
-		{"MyAssigned", "GET", "/platform-records/my-assigned", []string{"eo:view"}, ""},
-		{"Search", "POST", "/platform-records/search", []string{"eo:view"}, ""},
-		{"Get", "GET", "/platform-records/" + id, []string{"eo:view"}, models.PlatformTypePermissionView},
-		{"Update", "PUT", "/platform-records/" + id, []string{"eo:update"}, models.PlatformTypePermissionUpdate},
-		{"AvailableTransitions", "GET", "/platform-records/" + id + "/transitions", []string{"eo:view"}, models.PlatformTypePermissionView},
-		{"Transition", "POST", "/platform-records/" + id + "/transition", []string{"eo:transition"}, models.PlatformTypePermissionUpdate},
-		{"Children", "GET", "/platform-records/" + id + "/children", []string{"eo:view"}, models.PlatformTypePermissionView},
-		{"History", "GET", "/platform-records/" + id + "/history", []string{"eo:view"}, models.PlatformTypePermissionView},
-		{"CreateLink", "POST", "/platform-records/" + id + "/links", []string{"eo:update"}, models.PlatformTypePermissionUpdate},
+		{"Create", "POST", "/platform-records", []string{"platform:create"}, models.PlatformTypePermissionCreate},
+		{"List", "GET", "/platform-records", []string{"platform:view"}, ""},
+		{"MyAssigned", "GET", "/platform-records/my-assigned", []string{"platform:view"}, ""},
+		{"Search", "POST", "/platform-records/search", []string{"platform:view"}, ""},
+		{"Get", "GET", "/platform-records/" + id, []string{"platform:view"}, models.PlatformTypePermissionView},
+		{"Update", "PUT", "/platform-records/" + id, []string{"platform:update"}, models.PlatformTypePermissionUpdate},
+		{"AvailableTransitions", "GET", "/platform-records/" + id + "/transitions", []string{"platform:view"}, models.PlatformTypePermissionView},
+		{"Transition", "POST", "/platform-records/" + id + "/transition", []string{"platform:transition"}, models.PlatformTypePermissionUpdate},
+		{"Children", "GET", "/platform-records/" + id + "/children", []string{"platform:view"}, models.PlatformTypePermissionView},
+		{"History", "GET", "/platform-records/" + id + "/history", []string{"platform:view"}, models.PlatformTypePermissionView},
+		{"CreateLink", "POST", "/platform-records/" + id + "/links", []string{"platform:update"}, models.PlatformTypePermissionUpdate},
 	}
 
 	for _, tc := range cases {
@@ -116,13 +116,13 @@ func TestPlatformRecordRoutesCarryThePerTypeGate(t *testing.T) {
 // every route-level assertion above still passed.
 func TestPlatformScopeFilterCarriesThePermissionCodes(t *testing.T) {
 	user := &models.User{ID: uuid.New(), Roles: []models.Role{{Permissions: []models.Permission{
-		{Code: "eo:view", IsActive: true},
+		{Code: "platform:view", IsActive: true},
 		{Code: models.PlatformTypePermissionCode("platform_directive", models.PlatformTypePermissionView), IsActive: true},
 	}}}}
 
 	var filter models.PlatformRecordFilter
 	platformScopeFilter(&filter, user)
-	if want := []string{"eo:view", "eo:platform_directive:view"}; !reflect.DeepEqual(filter.PermissionCodes, want) {
+	if want := []string{"platform:view", "platform:platform_directive:view"}; !reflect.DeepEqual(filter.PermissionCodes, want) {
 		t.Fatalf("filter.PermissionCodes = %v, want %v", filter.PermissionCodes, want)
 	}
 	if keys := models.PlatformTypeKeysFromPermissionCodes(filter.PermissionCodes, models.PlatformTypePermissionView); !reflect.DeepEqual(keys, []string{"platform_directive"}) {
@@ -149,7 +149,7 @@ func TestPlatformRecordListRoutesAreFilteredForANonAdmin(t *testing.T) {
 	platformInitValidator(t)
 	code := models.PlatformTypePermissionCode("platform_directive", models.PlatformTypePermissionView)
 	user := &models.User{ID: uuid.New(), Roles: []models.Role{{Permissions: []models.Permission{
-		{Code: "eo:view", IsActive: true},
+		{Code: "platform:view", IsActive: true},
 		{Code: code, IsActive: true},
 	}}}}
 

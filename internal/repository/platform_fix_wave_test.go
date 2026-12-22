@@ -171,10 +171,10 @@ func TestWorkflowListByRecordTypeIDMatchesOnTheColumn(t *testing.T) {
 
 	typeID := uuid.New()
 	otherType := uuid.New()
-	bound := &models.Workflow{ID: uuid.New(), Code: "eo-dir", Name: "EO Directive", RecordType: "eo", RecordTypeID: &typeID, IsActive: true}
+	bound := &models.Workflow{ID: uuid.New(), Code: "eo-dir", Name: "EO Directive", RecordType: "platform", RecordTypeID: &typeID, IsActive: true}
 	wildcard := &models.Workflow{ID: uuid.New(), Code: "inc-all", Name: "Incident All", RecordType: "all", IsActive: true}
-	elsewhere := &models.Workflow{ID: uuid.New(), Code: "eo-task", Name: "EO Task", RecordType: "eo", RecordTypeID: &otherType, IsActive: true}
-	inactive := &models.Workflow{ID: uuid.New(), Code: "eo-old", Name: "EO Retired", RecordType: "eo", RecordTypeID: &typeID, IsActive: false}
+	elsewhere := &models.Workflow{ID: uuid.New(), Code: "eo-task", Name: "EO Task", RecordType: "platform", RecordTypeID: &otherType, IsActive: true}
+	inactive := &models.Workflow{ID: uuid.New(), Code: "eo-old", Name: "EO Retired", RecordType: "platform", RecordTypeID: &typeID, IsActive: false}
 	for _, wf := range []*models.Workflow{bound, wildcard, elsewhere, inactive} {
 		if err := repo.Create(ctx, wf); err != nil {
 			t.Fatalf("create workflow %q: %v", wf.Code, err)

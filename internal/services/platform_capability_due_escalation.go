@@ -180,7 +180,7 @@ func NewPlatformDueEscalationHandler(records repository.PlatformRecordRepository
 			recipients.add(ctx, users, id)
 		}
 		if len(recipients.emails) == 0 {
-			log.Printf("eo: record %s: escalation level %d: nobody to notify", rec.Reference, p.Level)
+			log.Printf("platform: record %s: escalation level %d: nobody to notify", rec.Reference, p.Level)
 			return nil
 		}
 
@@ -192,7 +192,7 @@ func NewPlatformDueEscalationHandler(records repository.PlatformRecordRepository
 		}
 		if res != nil && len(res.InboxLogIDs) > 0 {
 			if err := sender.SetArContentOnLogs(ctx, res.InboxLogIDs, subjectAr, bodyAr); err != nil {
-				log.Printf("eo: record %s: escalation Arabic text not stored: %v", rec.Reference, err)
+				log.Printf("platform: record %s: escalation Arabic text not stored: %v", rec.Reference, err)
 			}
 		}
 
@@ -240,7 +240,7 @@ func platformEscalationTargets(ctx context.Context, level int, values map[string
 	if role, err := roles.FindByCode(ctx, platformExecutiveOfficeRole); err == nil && role != nil {
 		list, err := users.FindByDepartmentAndRole(ctx, nil, &role.ID)
 		if err != nil {
-			log.Printf("eo: escalation: Executive Office users: %v", err)
+			log.Printf("platform: escalation: Executive Office users: %v", err)
 		}
 		for _, u := range list {
 			ids = append(ids, u.ID)

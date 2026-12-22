@@ -245,7 +245,7 @@ func (s *platformTransitionService) AvailableTransitions(ctx context.Context, re
 			// explanation is its own kind of defect.
 			toState := platformStateByID(wf, tr.ToStateID)
 			if toState == nil {
-				log.Printf("eo: CONFIGURATION ERROR: transition %q (%s) of workflow %q targets state %s, which is not a live state of that workflow (retired?); the transition is NOT offered on record %s and Execute would refuse it — restore the state or repoint the transition",
+				log.Printf("platform: CONFIGURATION ERROR: transition %q (%s) of workflow %q targets state %s, which is not a live state of that workflow (retired?); the transition is NOT offered on record %s and Execute would refuse it — restore the state or repoint the transition",
 					tr.Code, tr.ID, wf.Code, tr.ToStateID, rec.ID)
 				continue
 			}
@@ -574,7 +574,7 @@ func (s *platformTransitionService) Execute(ctx context.Context, rec *models.Pla
 	}
 	if s.actions != nil {
 		if err := s.actions.ExecuteActions(ctx, updated, transition, actor); err != nil {
-			log.Printf("eo: record %s: actions of transition %q failed after commit: %v", updated.Reference, transition.Code, err)
+			log.Printf("platform: record %s: actions of transition %q failed after commit: %v", updated.Reference, transition.Code, err)
 		}
 	}
 	s.rollupAfterTransition(ctx, recType, caps, updated, transition, actor, input.Comment)
@@ -1385,7 +1385,7 @@ func platformStateForSLA(ctx context.Context, policies repository.EscalationPoli
 	}
 	policy, err := policies.FindByID(ctx, *state.EscalationPolicyID)
 	if errors.Is(err, gorm.ErrRecordNotFound) {
-		log.Printf("eo: state %q references escalation policy %s, which no longer exists; no SLA clock started", state.Code, *state.EscalationPolicyID)
+		log.Printf("platform: state %q references escalation policy %s, which no longer exists; no SLA clock started", state.Code, *state.EscalationPolicyID)
 		return nil, nil
 	}
 	if err != nil {

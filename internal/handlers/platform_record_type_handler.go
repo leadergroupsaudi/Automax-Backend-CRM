@@ -62,8 +62,8 @@ func (h *PlatformRecordTypeHandler) RegisterRoutes(r fiber.Router, perm Platform
 	// widening tells nobody anything new. The three field MUTATIONS stay on
 	// eo:types:manage, which is where the designer privilege actually lives.
 	const (
-		read   = "eo:view"
-		manage = "eo:types:manage"
+		read   = "platform:view"
+		manage = "platform:types:manage"
 	)
 
 	r.Get("/link-types", perm(read), h.ListLinkTypes)

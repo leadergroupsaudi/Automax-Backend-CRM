@@ -143,7 +143,7 @@ func platformStatusRollupOf(caps []PlatformEnabledCapability) (platformStatusRol
 		}
 		conf, err := platformParseStatusRollup(c.Config)
 		if err != nil {
-			log.Printf("eo: %v", err)
+			log.Printf("platform: %v", err)
 			return conf, false
 		}
 		return conf, true
@@ -469,12 +469,12 @@ func (s *platformTransitionService) AfterCreate(ctx context.Context, rec *models
 	}
 	t, err := s.types.GetByID(ctx, rec.RecordTypeID)
 	if err != nil || t == nil {
-		log.Printf("eo: record %s: status roll-up after create: read type: %v", rec.Reference, err)
+		log.Printf("platform: record %s: status roll-up after create: read type: %v", rec.Reference, err)
 		return
 	}
 	caps, err := s.caps.resolve(t)
 	if err != nil {
-		log.Printf("eo: record %s: status roll-up after create: %v", rec.Reference, err)
+		log.Printf("platform: record %s: status roll-up after create: %v", rec.Reference, err)
 		return
 	}
 	for _, c := range caps {
@@ -494,7 +494,7 @@ func (s *platformTransitionService) retireOlderPlans(ctx context.Context, cfg da
 	read := platformNewCapabilityReader(s.records, s.types)
 	plans, err := read.Children(ctx, *rec.ParentRecordID, conf.PlanTypeKey)
 	if err != nil {
-		log.Printf("eo: record %s: plan versions: %v", rec.Reference, err)
+		log.Printf("platform: record %s: plan versions: %v", rec.Reference, err)
 		return
 	}
 	for i := range plans {
@@ -503,15 +503,15 @@ func (s *platformTransitionService) retireOlderPlans(ctx context.Context, cfg da
 		}
 		fresh, err := s.records.GetByID(ctx, plans[i].ID, plans[i].RecordTypeID)
 		if err != nil || fresh == nil {
-			log.Printf("eo: record %s: plan versions: read %s: %v", rec.Reference, plans[i].Reference, err)
+			log.Printf("platform: record %s: plan versions: read %s: %v", rec.Reference, plans[i].Reference, err)
 			continue
 		}
 		if errs := platformApplyValues(fresh, map[string]any{platformPlanActiveField: false}); len(errs) > 0 {
-			log.Printf("eo: record %s: plan versions: %v", rec.Reference, errs)
+			log.Printf("platform: record %s: plan versions: %v", rec.Reference, errs)
 			continue
 		}
 		if err := s.records.Update(ctx, fresh); err != nil {
-			log.Printf("eo: record %s: plan versions: retire %s: %v", rec.Reference, fresh.Reference, err)
+			log.Printf("platform: record %s: plan versions: retire %s: %v", rec.Reference, fresh.Reference, err)
 		}
 	}
 }
@@ -521,7 +521,7 @@ func (s *platformTransitionService) rollupAfterTransition(ctx context.Context, r
 		return
 	}
 	if platformRollupDepth(ctx) >= platformRollupMaxDepth {
-		log.Printf("eo: record %s: status roll-up stopped at depth %d", rec.Reference, platformRollupDepth(ctx))
+		log.Printf("platform: record %s: status roll-up stopped at depth %d", rec.Reference, platformRollupDepth(ctx))
 		return
 	}
 	if !platformIsSystemRun(ctx) {
@@ -539,7 +539,7 @@ func (s *platformTransitionService) reopenFailedWork(ctx context.Context, conf p
 	read := platformNewCapabilityReader(s.records, s.types)
 	work, err := platformChildStates(ctx, read, rec.ID, conf.WorkTypeKey)
 	if err != nil {
-		log.Printf("eo: record %s: reopen assignments: %v", rec.Reference, err)
+		log.Printf("platform: record %s: reopen assignments: %v", rec.Reference, err)
 		return
 	}
 	note := fmt.Sprintf("Reopened because closure of %s was rejected.", rec.Reference)
@@ -552,7 +552,7 @@ func (s *platformTransitionService) reopenFailedWork(ctx context.Context, conf p
 		}
 		child := work[i].rec
 		if _, err := s.runSystem(ctx, &child, conf.ChildReopenTransition, actor, note); err != nil {
-			log.Printf("eo: record %s: reopen %s: %v", rec.Reference, child.Reference, err)
+			log.Printf("platform: record %s: reopen %s: %v", rec.Reference, child.Reference, err)
 		}
 	}
 }
@@ -563,7 +563,7 @@ func (s *platformTransitionService) reconcileAncestors(ctx context.Context, rec 
 		parent, err := s.loadRecord(ctx, *child.ParentRecordID)
 		if err != nil || parent == nil {
 			if err != nil {
-				log.Printf("eo: record %s: status roll-up: read parent: %v", child.Reference, err)
+				log.Printf("platform: record %s: status roll-up: read parent: %v", child.Reference, err)
 			}
 			return
 		}
@@ -650,7 +650,7 @@ func (s *platformTransitionService) reconcile(ctx context.Context, rec *models.P
 	}
 	caps, err := s.caps.resolve(t)
 	if err != nil {
-		log.Printf("eo: record %s: status roll-up: %v", rec.Reference, err)
+		log.Printf("platform: record %s: status roll-up: %v", rec.Reference, err)
 		return false
 	}
 	conf, ok := platformStatusRollupOf(caps)
@@ -662,7 +662,7 @@ func (s *platformTransitionService) reconcile(ctx context.Context, rec *models.P
 	for step := 0; step < platformRollupMaxSteps; step++ {
 		moves, err := s.rollupMoves(ctx, read, conf, rec)
 		if err != nil {
-			log.Printf("eo: record %s: status roll-up: %v", rec.Reference, err)
+			log.Printf("platform: record %s: status roll-up: %v", rec.Reference, err)
 			return moved
 		}
 		ran := false
@@ -673,7 +673,7 @@ func (s *platformTransitionService) reconcile(ctx context.Context, rec *models.P
 			}
 			updated, err := s.Execute(platformWithSystemRun(ctx), rec, tr.ID, actor, models.PlatformTransitionInput{Comment: platformRollupNote(ctx, m.reason)})
 			if err != nil {
-				log.Printf("eo: record %s: status roll-up %q not applied: %v", rec.Reference, m.code, err)
+				log.Printf("platform: record %s: status roll-up %q not applied: %v", rec.Reference, m.code, err)
 				continue
 			}
 			rec, ran, moved = updated, true, true

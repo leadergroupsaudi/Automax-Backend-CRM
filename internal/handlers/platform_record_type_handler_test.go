@@ -118,7 +118,7 @@ func platformTypeTestApp(granted ...string) (*fiber.App, platformTypeIDs) {
 // eo:types:manage must therefore reach the four read routes — and must get a
 // 200 from them, not merely something that is not a 403.
 func TestPlatformTypeReadRoutesAcceptEoView(t *testing.T) {
-	app, ids := platformTypeTestApp("eo:view")
+	app, ids := platformTypeTestApp("platform:view")
 
 	cases := []struct {
 		name   string
@@ -165,14 +165,14 @@ func TestPlatformTypeReadRoutesAcceptEoView(t *testing.T) {
 // table with wantViewer403 false rather than left untested: a line that
 // re-narrows it fails here.
 func TestPlatformTypeWriteRoutesStillRequireManage(t *testing.T) {
-	viewer, viewerIDs := platformTypeTestApp("eo:view")
+	viewer, viewerIDs := platformTypeTestApp("platform:view")
 	// The designer app holds BOTH codes, because the role that uses these
 	// routes does: platform_admin is seeded with eo:view and eo:types:manage
 	// (database.Seed), and admin holds everything. A manage-only app would
 	// report GET /:id/fields as unreachable for a caller that cannot exist.
 	// The control half is unweakened by this: what proves a mutation demands
 	// eo:types:manage is the viewer half's 403, not this one.
-	manager, managerIDs := platformTypeTestApp("eo:types:manage", "eo:view")
+	manager, managerIDs := platformTypeTestApp("platform:types:manage", "platform:view")
 
 	// path is built from the ids of whichever app is being called, so the
 	// control request is the same ROUTE, not a request that 404s instead.
@@ -268,11 +268,11 @@ func TestPlatformTypeWriteErrorsAreActionable(t *testing.T) {
 
 	t.Run("a key whose permission codes already exist is a field error naming them", func(t *testing.T) {
 		repo := &platformTypeWriteFailRepo{err: fmt.Errorf("create eo record type %q: %w: %s", "platform_objection",
-			repository.ErrPlatformTypePermissionCodesExist, "eo:platform_objection:view, eo:platform_objection:create")}
+			repository.ErrPlatformTypePermissionCodesExist, "platform:platform_objection:view, eo:platform_objection:create")}
 		h := NewPlatformRecordTypeHandler(repo, &platformFakeRecordRepo{})
 		app := fiber.New()
 		app.Use(platformTestActor(&models.User{ID: uuid.New()}))
-		h.RegisterRoutes(app.Group("/platform-record-types"), platformPermFor("eo:types:manage"))
+		h.RegisterRoutes(app.Group("/platform-record-types"), platformPermFor("platform:types:manage"))
 
 		req := httptest.NewRequest("POST", "/platform-record-types", strings.NewReader(body))
 		req.Header.Set("Content-Type", "application/json")
@@ -293,7 +293,7 @@ func TestPlatformTypeWriteErrorsAreActionable(t *testing.T) {
 		if !ok {
 			t.Fatalf("errors = %v, want the refusal against the key field", out.Errors)
 		}
-		if !strings.Contains(msg, "eo:platform_objection:view") {
+		if !strings.Contains(msg, "platform:platform_objection:view") {
 			t.Errorf("message %q does not name the codes in the way, so the operator cannot act on it", msg)
 		}
 	})
@@ -303,7 +303,7 @@ func TestPlatformTypeWriteErrorsAreActionable(t *testing.T) {
 		h := NewPlatformRecordTypeHandler(repo, &platformFakeRecordRepo{})
 		app := fiber.New()
 		app.Use(platformTestActor(&models.User{ID: uuid.New()}))
-		h.RegisterRoutes(app.Group("/platform-record-types"), platformPermFor("eo:types:manage"))
+		h.RegisterRoutes(app.Group("/platform-record-types"), platformPermFor("platform:types:manage"))
 
 		req := httptest.NewRequest("POST", "/platform-record-types", strings.NewReader(body))
 		req.Header.Set("Content-Type", "application/json")
@@ -944,7 +944,7 @@ func linkEndpointApp(t *testing.T) (app *fiber.App, concrete, abstract, linkID u
 	h := NewPlatformRecordTypeHandler(repo, &platformFakeRecordRepo{})
 	app = fiber.New()
 	app.Use(platformTestActor(&models.User{ID: uuid.New()}))
-	h.RegisterRoutes(app.Group("/platform-record-types"), platformPermFor("eo:types:manage"))
+	h.RegisterRoutes(app.Group("/platform-record-types"), platformPermFor("platform:types:manage"))
 	return app, concrete, abstract, linkID
 }
 

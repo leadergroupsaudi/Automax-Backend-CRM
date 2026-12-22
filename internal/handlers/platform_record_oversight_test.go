@@ -23,15 +23,15 @@ func platformUserWithCodes(codes ...string) *models.User {
 // true then survives).
 func TestPlatformScopeFilterSetsViewAllBodiesOnlyForTheHolder(t *testing.T) {
 	var f models.PlatformRecordFilter
-	platformScopeFilter(&f, platformUserWithCodes("eo:view", "eo:platform_referral:view", models.PlatformPermissionViewAllBodies))
+	platformScopeFilter(&f, platformUserWithCodes("platform:view", "platform:platform_referral:view", models.PlatformPermissionViewAllBodies))
 	if !f.ViewAllBodies {
 		t.Error("a holder of the oversight permission did not get the flag")
 	}
 
 	for name, u := range map[string]*models.User{
-		"a per-type view code only": platformUserWithCodes("eo:view", "eo:platform_referral:view"),
+		"a per-type view code only": platformUserWithCodes("platform:view", "platform:platform_referral:view"),
 		"no codes":                  platformUserWithCodes(),
-		"a lookalike code":          platformUserWithCodes("eo:records:view_all_bodies_x", "eo:view_all_bodies"),
+		"a lookalike code":          platformUserWithCodes("platform:records:view_all_bodies_x", "platform:view_all_bodies"),
 		"the code, inactive":        {Roles: []models.Role{{Code: "r", IsActive: true, Permissions: []models.Permission{{Code: models.PlatformPermissionViewAllBodies, IsActive: false}}}}},
 	} {
 		f := models.PlatformRecordFilter{ViewAllBodies: true} // as if a client had set it

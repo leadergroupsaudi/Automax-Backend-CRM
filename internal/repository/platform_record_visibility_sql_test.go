@@ -50,7 +50,7 @@ const platformVisibleToExpr = `platform_records."values"->>'visible_to'`
 func TestApplyPlatformRecordVisibility_OversightSeesOtherBodiesRecords(t *testing.T) {
 	sql := platformSQLFor(t, models.PlatformRecordFilter{
 		UserID:                 uuid.New(),
-		PermissionCodes:        []string{"eo:platform_referral:view", models.PlatformPermissionViewAllBodies},
+		PermissionCodes:        []string{"platform:platform_referral:view", models.PlatformPermissionViewAllBodies},
 		ViewAllBodies:          true,
 		ViewAllClassifications: true,
 		// no bodies: the oversight caller belongs to none
@@ -69,7 +69,7 @@ func TestApplyPlatformRecordVisibility_WithoutOversightIsUnchanged(t *testing.T)
 	sql := platformSQLFor(t, models.PlatformRecordFilter{
 		UserID:                 user,
 		VisibleToDepartmentIDs: []uuid.UUID{body},
-		PermissionCodes:        []string{"eo:platform_referral:view"},
+		PermissionCodes:        []string{"platform:platform_referral:view"},
 	})
 	// Unrestricted records, its own creations, its own bodies — exactly these.
 	want := `(` + platformVisibleToExpr + ` IS NULL OR platform_records.created_by_id = '` + user.String() +
@@ -79,7 +79,7 @@ func TestApplyPlatformRecordVisibility_WithoutOversightIsUnchanged(t *testing.T)
 	}
 
 	// No user, no bodies: unrestricted records only.
-	sql = platformSQLFor(t, models.PlatformRecordFilter{PermissionCodes: []string{"eo:platform_referral:view"}})
+	sql = platformSQLFor(t, models.PlatformRecordFilter{PermissionCodes: []string{"platform:platform_referral:view"}})
 	want = `(` + platformVisibleToExpr + ` IS NULL)`
 	if !strings.Contains(sql, want) {
 		t.Errorf("a caller with no bodies and no user is not limited to unrestricted records.\nwant fragment: %s\ngot: %s", want, sql)
@@ -95,7 +95,7 @@ func TestApplyPlatformRecordVisibility_AdminAndCreatorUnchanged(t *testing.T) {
 		t.Errorf("admin is restricted:\n%s", sql)
 	}
 	user := uuid.New()
-	sql = platformSQLFor(t, models.PlatformRecordFilter{UserID: user, PermissionCodes: []string{"eo:platform_referral:view"}})
+	sql = platformSQLFor(t, models.PlatformRecordFilter{UserID: user, PermissionCodes: []string{"platform:platform_referral:view"}})
 	if !strings.Contains(sql, "platform_records.created_by_id = '"+user.String()+"'") {
 		t.Errorf("the creator arm is gone:\n%s", sql)
 	}
@@ -117,7 +117,7 @@ func TestApplyPlatformRecordVisibility_OversightDoesNotGrantARegister(t *testing
 	}
 
 	sql = platformSQLFor(t, models.PlatformRecordFilter{
-		PermissionCodes: []string{models.PlatformPermissionViewAllBodies, "eo:platform_directive:view"},
+		PermissionCodes: []string{models.PlatformPermissionViewAllBodies, "platform:platform_directive:view"},
 		ViewAllBodies:   true,
 	})
 	if !strings.Contains(sql, "key IN ('platform_directive')") {

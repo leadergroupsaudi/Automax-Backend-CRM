@@ -110,7 +110,7 @@ func TestEoPilotBindsOneWorkflowToEveryConcreteType(t *testing.T) {
 			if w.wf.Code != platformWorkflowCode(typeKey) {
 				t.Errorf("workflow code = %q, want %q", w.wf.Code, platformWorkflowCode(typeKey))
 			}
-			if w.wf.RecordType != "eo" {
+			if w.wf.RecordType != "platform" {
 				t.Errorf("record_type = %q, want \"eo\"; \"all\" and \"both\" are wildcards the incident matcher reads", w.wf.RecordType)
 			}
 			if w.wf.IsDefault {

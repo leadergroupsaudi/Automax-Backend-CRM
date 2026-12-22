@@ -23,8 +23,8 @@ func TestResolveWorkflowUsesTheIndexedRead(t *testing.T) {
 	typeID := uuid.New()
 	other := uuid.New()
 	repo := &platformWorkflowFakeRepo{workflows: []models.Workflow{
-		platformWfBound("eo-directive", &typeID, "eo"),
-		platformWfBound("eo-task", &other, "eo"),
+		platformWfBound("eo-directive", &typeID, "platform"),
+		platformWfBound("eo-task", &other, "platform"),
 		platformWfBound("incident-all", nil, "all"),
 	}}
 
@@ -57,15 +57,15 @@ func TestResolveWorkflowKeepsItsErrorSemantics(t *testing.T) {
 	})
 	t.Run("more than one is an error", func(t *testing.T) {
 		repo := &platformWorkflowFakeRepo{workflows: []models.Workflow{
-			platformWfBound("a", &typeID, "eo"),
-			platformWfBound("b", &typeID, "eo"),
+			platformWfBound("a", &typeID, "platform"),
+			platformWfBound("b", &typeID, "platform"),
 		}}
 		if _, err := ResolveWorkflowForType(context.Background(), typeID, repo); err == nil {
 			t.Fatal("want an error for a type bound to two workflows")
 		}
 	})
 	t.Run("an inactive workflow is not a match", func(t *testing.T) {
-		inactive := platformWfBound("retired", &typeID, "eo")
+		inactive := platformWfBound("retired", &typeID, "platform")
 		inactive.IsActive = false
 		repo := &platformWorkflowFakeRepo{workflows: []models.Workflow{inactive}}
 		if _, err := ResolveWorkflowForType(context.Background(), typeID, repo); err == nil {

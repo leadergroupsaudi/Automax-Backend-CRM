@@ -1533,7 +1533,7 @@ func (s *platformRecordService) applyLinkRules(ctx context.Context, rec, parent 
 		// means the offset is wrong rather than the work.
 		rec.DueDate = due
 		if due.Before(time.Now()) {
-			log.Printf("eo: record %s of type %s inherits a deadline that has already passed (%s): parent %s is due %s and link type %q counts back %d days",
+			log.Printf("platform: record %s of type %s inherits a deadline that has already passed (%s): parent %s is due %s and link type %q counts back %d days",
 				rec.ID, rec.RecordTypeID, due.Format(time.RFC3339), parent.Reference,
 				parent.DueDate.Format(time.RFC3339), lt.Key, lt.DeadlineOffsetDays)
 		}
@@ -1572,16 +1572,16 @@ func platformApplyDerived(ctx context.Context, fields []models.PlatformFieldDef,
 	derived, err := RecomputeDerived(ctx, fields, rec, deps)
 	if pending, broken := platformClassifyDeriveError(err); len(pending) > 0 || len(broken) > 0 {
 		if len(pending) > 0 {
-			log.Printf("eo: record %s: derived field(s) waiting on data: %v", rec.ID, errors.Join(pending...))
+			log.Printf("platform: record %s: derived field(s) waiting on data: %v", rec.ID, errors.Join(pending...))
 		}
 		if len(broken) > 0 {
-			log.Printf("eo: record %s: derived field configuration is broken: %v", rec.ID, errors.Join(broken...))
+			log.Printf("platform: record %s: derived field configuration is broken: %v", rec.ID, errors.Join(broken...))
 		}
 	}
 	if len(derived) == 0 {
 		return
 	}
 	if errs := platformApplyValues(rec, derived); len(errs) > 0 {
-		log.Printf("eo: record %s derived fields could not be stored: %v", rec.ID, errs)
+		log.Printf("platform: record %s derived fields could not be stored: %v", rec.ID, errs)
 	}
 }

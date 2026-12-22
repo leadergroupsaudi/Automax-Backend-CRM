@@ -89,10 +89,10 @@ func (h *PlatformFileHandler) WithFolderEnsurer(folders services.PlatformRecordF
 }
 
 func (h *PlatformFileHandler) RegisterRoutes(r fiber.Router, perm PlatformPermissionMiddleware, typePerm PlatformTypePermissionMiddleware) {
-	r.Post("/:id/files", perm("eo:update"), typePerm(models.PlatformTypePermissionUpdate), h.Upload)
-	r.Get("/:id/files", perm("eo:view"), typePerm(models.PlatformTypePermissionView), h.List)
-	r.Get("/:id/files/:file_id", perm("eo:view"), typePerm(models.PlatformTypePermissionView), h.Download)
-	r.Get("/:id/files/:file_id/preview", perm("eo:view"), typePerm(models.PlatformTypePermissionView), h.Preview)
+	r.Post("/:id/files", perm("platform:update"), typePerm(models.PlatformTypePermissionUpdate), h.Upload)
+	r.Get("/:id/files", perm("platform:view"), typePerm(models.PlatformTypePermissionView), h.List)
+	r.Get("/:id/files/:file_id", perm("platform:view"), typePerm(models.PlatformTypePermissionView), h.Download)
+	r.Get("/:id/files/:file_id/preview", perm("platform:view"), typePerm(models.PlatformTypePermissionView), h.Preview)
 }
 
 // Upload stores one file in the record's Documenta folder and returns its id,

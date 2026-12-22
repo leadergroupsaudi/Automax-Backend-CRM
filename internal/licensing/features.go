@@ -143,7 +143,7 @@ var Catalog = []Feature{
 		Code:              FeaturePlatformEngine,
 		Name:              "Executive Office Platform",
 		Description:       "Configurable record types with custom fields, stage-based workflows, approvals and attachments for executive-office operations.",
-		PermissionModules: []string{"eo"},
+		PermissionModules: []string{"platform"},
 		TierMinimum:       "enterprise",
 	},
 }

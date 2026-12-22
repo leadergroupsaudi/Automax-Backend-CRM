@@ -47,13 +47,13 @@ func TestResolveWorkflowIgnoresRecordTypeAllWorkflows(t *testing.T) {
 	t.Run("returns the bound workflow, not the all workflow", func(t *testing.T) {
 		repo := &platformWorkflowFakeRepo{workflows: []models.Workflow{
 			platformWfBound("incident-all", nil, "all"),
-			platformWfBound("eo", &typeID, "incident"),
+			platformWfBound("platform", &typeID, "incident"),
 		}}
 		wf, err := ResolveWorkflowForType(context.Background(), typeID, repo)
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
-		if wf.Code != "eo" {
+		if wf.Code != "platform" {
 			t.Fatalf("got workflow %q, want eo", wf.Code)
 		}
 	})

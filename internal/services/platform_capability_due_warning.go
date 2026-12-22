@@ -200,7 +200,7 @@ func platformDepartmentManagers(ctx context.Context, dept *models.Department, us
 	}
 	list, err := users.FindByDepartmentAndRole(ctx, &dept.ID, &role.ID)
 	if err != nil {
-		log.Printf("eo: department managers of %q: %v", dept.Name, err)
+		log.Printf("platform: department managers of %q: %v", dept.Name, err)
 		return nil
 	}
 	ids := make([]uuid.UUID, 0, len(list))
@@ -266,11 +266,11 @@ func NewPlatformDueWarningHandler(records repository.PlatformRecordRepository, t
 			body, err := depts.FindByID(ctx, *bodyID)
 			switch {
 			case err != nil || body == nil:
-				log.Printf("eo: record %s: due warning: body %s not found: %v", rec.Reference, *bodyID, err)
+				log.Printf("platform: record %s: due warning: body %s not found: %v", rec.Reference, *bodyID, err)
 			default:
 				managers := platformDepartmentManagers(ctx, body, users, roles)
 				if len(managers) == 0 {
-					log.Printf("eo: record %s: due warning: body %q has no manager to notify", rec.Reference, body.Name)
+					log.Printf("platform: record %s: due warning: body %q has no manager to notify", rec.Reference, body.Name)
 				}
 				for _, id := range managers {
 					recipients.add(ctx, users, id)
@@ -281,7 +281,7 @@ func NewPlatformDueWarningHandler(records repository.PlatformRecordRepository, t
 			recipients.add(ctx, users, *ownerID)
 		}
 		if len(recipients.emails) == 0 {
-			log.Printf("eo: record %s: due warning: nobody to notify", rec.Reference)
+			log.Printf("platform: record %s: due warning: nobody to notify", rec.Reference)
 			return nil
 		}
 
@@ -292,7 +292,7 @@ func NewPlatformDueWarningHandler(records repository.PlatformRecordRepository, t
 		}
 		if res != nil && len(res.InboxLogIDs) > 0 {
 			if err := sender.SetArContentOnLogs(ctx, res.InboxLogIDs, subjectAr, bodyAr); err != nil {
-				log.Printf("eo: record %s: due warning Arabic text not stored: %v", rec.Reference, err)
+				log.Printf("platform: record %s: due warning Arabic text not stored: %v", rec.Reference, err)
 			}
 		}
 

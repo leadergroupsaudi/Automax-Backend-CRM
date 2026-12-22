@@ -614,7 +614,7 @@ func TestPlatformFileRouteCarriesTheUpdateGates(t *testing.T) {
 	if _, err := app.Test(platformUploadRequest(t, "/platform-records/"+rec.ID.String()+"/files", "file", "letter.pdf", []byte("bytes"))); err != nil {
 		t.Fatalf("app.Test: %v", err)
 	}
-	if want := []string{"eo:update"}; !reflect.DeepEqual(gates.module, want) {
+	if want := []string{"platform:update"}; !reflect.DeepEqual(gates.module, want) {
 		t.Errorf("module-level codes = %v, want %v: an upload writes into the record's folder, so it is an edit of the record", gates.module, want)
 	}
 	if gates.action != models.PlatformTypePermissionUpdate {
@@ -1360,7 +1360,7 @@ func TestPlatformFileReadRoutesCarryTheViewGates(t *testing.T) {
 			if _, err := app.Test(httptest.NewRequest("GET", strings.Replace(path, "RECORD", rec.ID.String(), 1), nil)); err != nil {
 				t.Fatalf("app.Test: %v", err)
 			}
-			if want := []string{"eo:view"}; !reflect.DeepEqual(gates.module, want) {
+			if want := []string{"platform:view"}; !reflect.DeepEqual(gates.module, want) {
 				t.Errorf("module-level codes = %v, want %v: reading a record's file is a read of the record", gates.module, want)
 			}
 			if gates.action != models.PlatformTypePermissionView {

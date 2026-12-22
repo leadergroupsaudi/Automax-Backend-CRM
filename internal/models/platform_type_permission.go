@@ -50,9 +50,9 @@ const (
 // register it reads, and this only removes the body restriction inside those.
 // Its shape (eo:records:view_all_bodies) is deliberately not eo:<key>:view, so
 // PlatformTypeKeysFromPermissionCodes cannot read it as a grant on a type.
-const PlatformPermissionViewAllBodies = "eo:records:view_all_bodies"
+const PlatformPermissionViewAllBodies = "platform:records:view_all_bodies"
 
-const PlatformPermissionViewAllClassifications = "eo:records:view_all_classifications"
+const PlatformPermissionViewAllClassifications = "platform:records:view_all_classifications"
 
 func PlatformCanViewAllClassifications(codes []string) bool {
 	for _, c := range codes {
@@ -77,12 +77,12 @@ func PlatformCanViewAllBodies(codes []string) bool {
 
 // platformTypePermissionPrefix and the separator are split out so the builder and
 // the parser below cannot disagree about them.
-const platformTypePermissionPrefix = "eo:"
+const platformTypePermissionPrefix = "platform:"
 const platformTypePermissionSep = ":"
 
 // PlatformTypePermissionCode is the permission code that grants `action` on records
 // of the record type `typeKey` — e.g. ("platform_directive", "view") is
-// "eo:platform_directive:view".
+// "platform:platform_directive:view".
 func PlatformTypePermissionCode(typeKey, action string) string {
 	return platformTypePermissionPrefix + typeKey + platformTypePermissionSep + action
 }
@@ -112,7 +112,7 @@ func PlatformTypeKeysFromPermissionCodes(codes []string, action string) []string
 			continue
 		}
 		// The suffix is checked on the REMAINDER, not on the whole code. The
-		// module-level code "eo:view" ends with ":view" as a whole string, so
+		// module-level code "platform:view" ends with ":view" as a whole string, so
 		// checking the code itself would read it as a grant on a record type
 		// named "view" — which every Platform user holds, and which would make the
 		// register's filter match a type key it was never told about.
@@ -215,7 +215,7 @@ func PlatformTypePermissionsFor(t PlatformRecordType) []Permission {
 			ID:            uuid.New(),
 			Name:          fmt.Sprintf("EO %s %s", a.Verb, t.Key),
 			Code:          PlatformTypePermissionCode(t.Key, a.Action),
-			Module:        "eo",
+			Module:        "platform",
 			Action:        fmt.Sprintf("%s:%s", t.Key, a.Action),
 			ActionAr:      a.VerbAr,
 			Description:   fmt.Sprintf("%s executive-office records of type %s (%s). %s", a.Verb, t.Name, t.Key, PlatformTypePermissionEnforcedEN),

@@ -240,11 +240,11 @@ func (e *platformActionExecutor) ExecuteActions(ctx context.Context, rec *models
 func (e *platformActionExecutor) runAction(ctx context.Context, action *models.TransitionAction, rec *models.PlatformRecord, transition *models.WorkflowTransition, performedBy *models.User) {
 	defer func() {
 		if p := recover(); p != nil {
-			log.Printf("eo: record %s: action %q (%s) of transition %q panicked: %v", rec.Reference, action.Name, action.ActionType, transition.Code, p)
+			log.Printf("platform: record %s: action %q (%s) of transition %q panicked: %v", rec.Reference, action.Name, action.ActionType, transition.Code, p)
 		}
 	}()
 	if err := e.dispatch(ctx, action, rec, transition, performedBy); err != nil {
-		log.Printf("eo: record %s: action %q (%s) of transition %q failed: %v", rec.Reference, action.Name, action.ActionType, transition.Code, err)
+		log.Printf("platform: record %s: action %q (%s) of transition %q failed: %v", rec.Reference, action.Name, action.ActionType, transition.Code, err)
 	}
 }
 
@@ -289,12 +289,12 @@ func (e *platformActionExecutor) resolveRecipients(ctx context.Context, tokens [
 	seenEmail, seenPhone := map[string]bool{}, map[string]bool{}
 	addUser := func(id *uuid.UUID, token string) {
 		if id == nil || *id == uuid.Nil {
-			log.Printf("eo: record %s: recipient %q names nobody", rec.Reference, token)
+			log.Printf("platform: record %s: recipient %q names nobody", rec.Reference, token)
 			return
 		}
 		u, err := e.users.FindByID(ctx, *id)
 		if err != nil || u == nil {
-			log.Printf("eo: record %s: recipient %q: user %s not found: %v", rec.Reference, token, *id, err)
+			log.Printf("platform: record %s: recipient %q: user %s not found: %v", rec.Reference, token, *id, err)
 			return
 		}
 		if k := strings.ToLower(strings.TrimSpace(u.Email)); k != "" && !seenEmail[k] {
@@ -317,19 +317,19 @@ func (e *platformActionExecutor) resolveRecipients(ctx context.Context, tokens [
 			addUser(&id, token)
 		case token == "owning_body_manager":
 			if rec.OwningBodyID == nil {
-				log.Printf("eo: record %s: recipient %q: record has no owning body", rec.Reference, token)
+				log.Printf("platform: record %s: recipient %q: record has no owning body", rec.Reference, token)
 				continue
 			}
 			d, err := e.depts.FindByID(ctx, *rec.OwningBodyID)
 			if err != nil || d == nil {
-				log.Printf("eo: record %s: recipient %q: owning body %s not found: %v", rec.Reference, token, *rec.OwningBodyID, err)
+				log.Printf("platform: record %s: recipient %q: owning body %s not found: %v", rec.Reference, token, *rec.OwningBodyID, err)
 				continue
 			}
 			addUser(d.ManagerID, token)
 		case strings.HasPrefix(token, "user:"):
 			id, err := uuid.Parse(strings.TrimPrefix(token, "user:"))
 			if err != nil {
-				log.Printf("eo: record %s: recipient %q: not a uuid", rec.Reference, token)
+				log.Printf("platform: record %s: recipient %q: not a uuid", rec.Reference, token)
 				continue
 			}
 			addUser(&id, token)
@@ -345,7 +345,7 @@ func (e *platformActionExecutor) resolveRecipients(ctx context.Context, tokens [
 				out.Emails = append(out.Emails, addr)
 			}
 		default:
-			log.Printf("eo: record %s: unknown recipient token %q ignored", rec.Reference, token)
+			log.Printf("platform: record %s: unknown recipient token %q ignored", rec.Reference, token)
 		}
 	}
 	return out
@@ -683,7 +683,7 @@ func (e *platformActionExecutor) executeSpawnRecord(ctx context.Context, action 
 		// skip always says which parent, target type and link type it was.
 		var cfg platformSpawnConfig
 		_ = json.Unmarshal([]byte(action.Config), &cfg)
-		log.Printf("eo: record %s (%s): spawn_record %q SKIPPED, nothing was created: target_type=%q link_type=%q: %v",
+		log.Printf("platform: record %s (%s): spawn_record %q SKIPPED, nothing was created: target_type=%q link_type=%q: %v",
 			rec.Reference, rec.ID, action.Name, cfg.TargetType, cfg.LinkType, err)
 		e.recordSpawnFailure(ctx, action, rec, transition, by, err)
 	}
@@ -736,7 +736,7 @@ func (e *platformActionExecutor) spawn(ctx context.Context, action *models.Trans
 		return fmt.Errorf("look for an existing child: %w", err)
 	}
 	if existing != nil {
-		log.Printf("eo: record %s (%s): spawn_record %q SKIPPED, nothing was created: it already has a %q child (%s) linked by %q",
+		log.Printf("platform: record %s (%s): spawn_record %q SKIPPED, nothing was created: it already has a %q child (%s) linked by %q",
 			rec.Reference, rec.ID, action.Name, cfg.TargetType, existing.ID, cfg.LinkType)
 		return nil
 	}
@@ -871,7 +871,7 @@ func (e *platformActionExecutor) recordActionFailure(ctx context.Context, action
 		IsSystemAction: true,
 	})
 	if err != nil {
-		log.Printf("eo: record %s: could not record the failed action %q in its history: %v", rec.Reference, action.Name, err)
+		log.Printf("platform: record %s: could not record the failed action %q in its history: %v", rec.Reference, action.Name, err)
 	}
 }
 
@@ -936,7 +936,7 @@ func (e *platformActionExecutor) executeCloseParent(ctx context.Context, action 
 	if err == nil {
 		return nil
 	}
-	log.Printf("eo: record %s (%s): close_parent %q DID NOT CLOSE THE PARENT: %v", rec.Reference, rec.ID, action.Name, err)
+	log.Printf("platform: record %s (%s): close_parent %q DID NOT CLOSE THE PARENT: %v", rec.Reference, rec.ID, action.Name, err)
 	e.recordActionFailure(ctx, action, rec, transition, by,
 		fmt.Sprintf("close_parent action %q did not close the parent record: %v", action.Name, err))
 	// AND ON THE PARENT, which is the record that wrongly stayed open and the
@@ -1017,7 +1017,7 @@ func (e *platformActionExecutor) closeParent(ctx context.Context, action *models
 		return nil, fmt.Errorf("the parent %s no longer exists", parentID)
 	}
 	if parent.ClosedAt != nil {
-		log.Printf("eo: record %s: close_parent %q skipped, the parent %s is already closed", rec.Reference, action.Name, parent.Reference)
+		log.Printf("platform: record %s: close_parent %q skipped, the parent %s is already closed", rec.Reference, action.Name, parent.Reference)
 		return parent, nil
 	}
 

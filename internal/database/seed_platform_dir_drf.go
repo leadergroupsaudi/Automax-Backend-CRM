@@ -835,7 +835,7 @@ var platformDDRoleGrants = []struct {
 	codes []string
 }{
 	{"department_user", []string{
-		"eo:create",
+		"platform:create",
 		models.PlatformTypePermissionCode(platformObstacleTypeKey, models.PlatformTypePermissionView),
 		models.PlatformTypePermissionCode(platformObstacleTypeKey, models.PlatformTypePermissionCreate),
 		models.PlatformTypePermissionCode(platformObstacleTypeKey, models.PlatformTypePermissionUpdate),
@@ -1505,8 +1505,8 @@ func platformDDAdminView(tx *gorm.DB) error {
 		return nil
 	}
 	var perms []models.Permission
-	if err := tx.Where("code LIKE ? OR code IN ?", "eo:%:view",
-		[]string{"eo:records:view_all_bodies", "eo:records:view_all_classifications"}).Find(&perms).Error; err != nil {
+	if err := tx.Where("code LIKE ? OR code IN ?", "platform:%:view",
+		[]string{"platform:records:view_all_bodies", "platform:records:view_all_classifications"}).Find(&perms).Error; err != nil {
 		return fmt.Errorf("read view permissions for %q: %w", platformAdminRoleCode, err)
 	}
 	if len(perms) == 0 {

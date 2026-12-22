@@ -1256,7 +1256,7 @@ func platformRemoveSmokeConfiguration(tx *gorm.DB) (bool, error) {
 	var codes []string
 	for _, k := range platformSmokeTypeKeys {
 		for _, a := range []string{"view", "create", "update"} {
-			codes = append(codes, fmt.Sprintf("eo:%s:%s", k, a))
+			codes = append(codes, fmt.Sprintf("platform:%s:%s", k, a))
 		}
 	}
 	var permIDs []uuid.UUID

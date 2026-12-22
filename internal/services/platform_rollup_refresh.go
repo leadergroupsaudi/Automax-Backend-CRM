@@ -31,7 +31,7 @@ func platformRefreshAncestorRollups(ctx context.Context, records repository.Plat
 		return nil
 	})
 	if err != nil {
-		log.Printf("eo: record %s: roll-up refresh failed: %v", rec.Reference, err)
+		log.Printf("platform: record %s: roll-up refresh failed: %v", rec.Reference, err)
 	}
 }
 

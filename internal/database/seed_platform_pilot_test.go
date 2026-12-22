@@ -184,7 +184,7 @@ func platformTypesAwaitingPermissions(t *testing.T, db *gorm.DB) int64 {
 	var pending int64
 	for _, ty := range types {
 		var n int64
-		if err := db.Model(&models.Permission{}).Where("code = ?", "eo:"+ty.Key+":view").Count(&n).Error; err != nil {
+		if err := db.Model(&models.Permission{}).Where("code = ?", "platform:"+ty.Key+":view").Count(&n).Error; err != nil {
 			t.Fatalf("count the per-type codes of %q: %v", ty.Key, err)
 		}
 		if n == 0 {
@@ -691,7 +691,7 @@ func TestPlatformPilotGivesARecordTypeAddedLaterItsPermissionCodes(t *testing.T)
 	seedPlatformPilot(db)
 
 	for _, action := range []string{"view", "create", "update"} {
-		code := "eo:" + newKey + ":" + action
+		code := "platform:" + newKey + ":" + action
 		var n int64
 		if err := db.Model(&models.Permission{}).Where("code = ?", code).Count(&n).Error; err != nil {
 			t.Fatalf("count %q: %v", code, err)
@@ -4565,7 +4565,7 @@ func TestPlatformBootReportStillWarnsForAnUnmappedPlatformRole(t *testing.T) {
 	platformSeedTheRealPlatformRoles(t, db)
 	platformSeedWorkflowsViewPermission(t, db)
 	var view models.Permission
-	if err := db.Where("code = ?", "eo:view").First(&view).Error; err != nil {
+	if err := db.Where("code = ?", "platform:view").First(&view).Error; err != nil {
 		t.Fatal(err)
 	}
 	if err := db.Create(&models.Role{Name: "Stray", Code: "stray_eo", IsActive: true, Permissions: []models.Permission{view}}).Error; err != nil {
@@ -4623,7 +4623,7 @@ const platformClassificationGrants = 4
 // creates in production from platformModulePermissions.
 func platformSeedOversightPermission(t *testing.T, db *gorm.DB) {
 	t.Helper()
-	p := models.Permission{Name: "EO Records Across Bodies (Oversight)", Code: models.PlatformPermissionViewAllBodies, Module: "eo", Action: "records:view_all_bodies", IsActive: true}
+	p := models.Permission{Name: "EO Records Across Bodies (Oversight)", Code: models.PlatformPermissionViewAllBodies, Module: "platform", Action: "records:view_all_bodies", IsActive: true}
 	if err := db.Where("code = ?", p.Code).FirstOrCreate(&p).Error; err != nil {
 		t.Fatalf("create %s: %v", p.Code, err)
 	}
@@ -4631,7 +4631,7 @@ func platformSeedOversightPermission(t *testing.T, db *gorm.DB) {
 
 func platformSeedClassificationPermission(t *testing.T, db *gorm.DB) {
 	t.Helper()
-	p := models.Permission{Name: "EO Records of Every Classification", Code: models.PlatformPermissionViewAllClassifications, Module: "eo", Action: "records:view_all_classifications", IsActive: true}
+	p := models.Permission{Name: "EO Records of Every Classification", Code: models.PlatformPermissionViewAllClassifications, Module: "platform", Action: "records:view_all_classifications", IsActive: true}
 	if err := db.Where("code = ?", p.Code).FirstOrCreate(&p).Error; err != nil {
 		t.Fatalf("create %s: %v", p.Code, err)
 	}
@@ -4676,7 +4676,7 @@ func platformB5Fixture(t *testing.T) *gorm.DB {
 	// The generic platform-wide role: holds eo:view and workflows:view in
 	// production, and must come out of the seed with no register.
 	var view, wf models.Permission
-	db.Where("code = ?", "eo:view").First(&view)
+	db.Where("code = ?", "platform:view").First(&view)
 	db.Where("code = ?", "workflows:view").First(&wf)
 	if err := db.Create(&models.Role{Name: "User", Code: "user", IsActive: true, Permissions: []models.Permission{view, wf}}).Error; err != nil {
 		t.Fatal(err)
@@ -4711,7 +4711,7 @@ func TestSeedPlatformPilot_EveryPlatformRoleCanReadSomething(t *testing.T) {
 		if len(gotCreate) != 0 {
 			t.Errorf("%s was granted create on %v; none of these roles holds eo:create", role, gotCreate)
 		}
-		if !contains(codes, "eo:view") {
+		if !contains(codes, "platform:view") {
 			t.Errorf("%s lost eo:view", role)
 		}
 	}
@@ -4732,7 +4732,7 @@ func TestSeedPlatformPilot_EveryPlatformRoleCanReadSomething(t *testing.T) {
 			t.Errorf("the generic user role gained %s on %v", a, k)
 		}
 	}
-	if !contains(user, "eo:view") || !contains(user, "workflows:view") {
+	if !contains(user, "platform:view") || !contains(user, "workflows:view") {
 		t.Errorf("fixture error: user lost its own codes: %v", user)
 	}
 }
@@ -5020,7 +5020,7 @@ func TestSeedPlatformPilot_OversightReachesADatabaseAlreadySeeded(t *testing.T) 
 
 	if err := db.Exec(`DELETE FROM role_permissions WHERE role_id = (SELECT id FROM roles WHERE code = 'head_of_office')
 		AND permission_id IN (SELECT id FROM permissions WHERE code IN (?, ?))`,
-		models.PlatformPermissionViewAllBodies, "eo:platform_referral:view").Error; err != nil {
+		models.PlatformPermissionViewAllBodies, "platform:platform_referral:view").Error; err != nil {
 		t.Fatal(err)
 	}
 	if err := db.Where("key = ?", platformGrantHeadOfOfficeOversightStepKey).Delete(&models.PlatformSeedStep{}).Error; err != nil {
@@ -5032,7 +5032,7 @@ func TestSeedPlatformPilot_OversightReachesADatabaseAlreadySeeded(t *testing.T) 
 		t.Errorf("the oversight step added %d rows, want 2 (the permission and platform_referral:view)", after-before)
 	}
 	hoo := platformSessionFor(t, db, "head_of_office").PermissionCodes()
-	if !contains(hoo, models.PlatformPermissionViewAllBodies) || !contains(hoo, "eo:platform_referral:view") {
+	if !contains(hoo, models.PlatformPermissionViewAllBodies) || !contains(hoo, "platform:platform_referral:view") {
 		t.Errorf("head_of_office after the step: %v", hoo)
 	}
 	// And a third run adds nothing.
