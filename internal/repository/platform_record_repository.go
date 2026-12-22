@@ -86,8 +86,10 @@ type PlatformRecordRepository interface {
 	// widened.
 	ReportRecords(ctx context.Context, rq PlatformReportQuery) ([]models.PlatformRecord, int64, error)
 	// SubjectsByID resolves record ids to [reference, subject], in one query,
-	// so a link column reads as the record it points at.
-	SubjectsByID(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID][2]string, error)
+	// so a link column reads as the record it points at. It resolves only what
+	// the scope makes visible: a link may point at a record its holder cannot
+	// read.
+	SubjectsByID(ctx context.Context, scope *models.PlatformRecordFilter, ids []uuid.UUID) (map[uuid.UUID][2]string, error)
 	CreateLink(ctx context.Context, link *models.PlatformRecordLink) error
 	LinksFrom(ctx context.Context, recordID uuid.UUID) ([]models.PlatformRecordLink, error)
 	// DeleteLink removes one link row. Links carry no deleted_at, so this is

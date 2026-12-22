@@ -31,6 +31,13 @@ import (
 // row; nobody reads a report that wide, and the cost is real.
 const platformReportMaxColumns = 200
 
+// platformReportUnresolved stands in for an id that resolved to nothing: a
+// record or person the caller cannot see, or one that no longer exists.
+// Printing the id instead would put a value in the report that means nothing
+// to its reader and, for a link the caller cannot see, says more than they are
+// allowed to know.
+const platformReportUnresolved = "—"
+
 // SetPlatformSource makes record types reportable. It is a setter rather than
 // a constructor argument because the platform repositories are wired long
 // after the report service is built, and because the engine can be switched
@@ -121,7 +128,7 @@ func (s *reportService) platformQuery(
 		return nil, 0, err
 	}
 
-	rows, err := s.platformReportRows(ctx, records, fields)
+	rows, err := s.platformReportRows(ctx, &narrowed, records, fields)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -166,6 +173,7 @@ func platformReportLabelled(ctx context.Context, rows []map[string]interface{}) 
 // thousands of queries.
 func (s *reportService) platformReportRows(
 	ctx context.Context,
+	scope *models.PlatformRecordFilter,
 	records []models.PlatformRecord,
 	fields []models.PlatformFieldDef,
 ) ([]map[string]interface{}, error) {
@@ -221,7 +229,7 @@ func (s *reportService) platformReportRows(
 	if err != nil {
 		return nil, err
 	}
-	subjects, err := s.platformRecords.SubjectsByID(ctx, platformReportIDs(recordIDs))
+	subjects, err := s.platformRecords.SubjectsByID(ctx, scope, platformReportIDs(recordIDs))
 	if err != nil {
 		return nil, err
 	}
@@ -280,29 +288,37 @@ func platformReportValue(
 			if name, ok := users[id]; ok {
 				return name
 			}
+			return platformReportUnresolved
 		}
 	case models.PlatformKindOrgUnit:
 		if isID {
 			if pair, ok := bodies[id]; ok {
 				return pair[0]
 			}
+			return platformReportUnresolved
 		}
 	case models.PlatformKindWorkflowState:
 		if isID {
 			if pair, ok := states[id]; ok {
 				return pair[0]
 			}
+			return platformReportUnresolved
 		}
 	case models.PlatformKindLink:
 		if isID {
-			if pair, ok := subjects[id]; ok {
-				if pair[1] == "" {
-					return pair[0]
-				}
-				// Reference and subject together: the reference is what people
-				// quote to each other, the subject is what they recognise.
-				return pair[0] + " - " + pair[1]
+			pair, ok := subjects[id]
+			if !ok {
+				// The link points at a record this caller cannot read. The
+				// column says so rather than printing the id, which would leak
+				// that the record exists.
+				return platformReportUnresolved
 			}
+			if pair[1] == "" {
+				return pair[0]
+			}
+			// Reference and subject together: the reference is what people
+			// quote to each other, the subject is what they recognise.
+			return pair[0] + " - " + pair[1]
 		}
 	case models.PlatformKindMultiSelect, models.PlatformKindMultiUser, models.PlatformKindMultiLink,
 		models.PlatformKindMultiOrgUnit, models.PlatformKindMultiFile:
@@ -353,7 +369,7 @@ func platformReportName(names map[uuid.UUID]string, id *uuid.UUID) any {
 	if name, ok := names[*id]; ok {
 		return name
 	}
-	return id.String()
+	return platformReportUnresolved
 }
 
 func platformReportPair(pairs map[uuid.UUID][2]string, id *uuid.UUID) any {
@@ -363,7 +379,7 @@ func platformReportPair(pairs map[uuid.UUID][2]string, id *uuid.UUID) any {
 	if pair, ok := pairs[*id]; ok {
 		return pair[0]
 	}
-	return id.String()
+	return platformReportUnresolved
 }
 
 func platformReportTime(t *time.Time) any {

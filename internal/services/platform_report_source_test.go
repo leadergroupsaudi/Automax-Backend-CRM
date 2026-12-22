@@ -31,7 +31,7 @@ func (f *reportNameRepo) BodyNames(context.Context, []uuid.UUID) (map[uuid.UUID]
 func (f *reportNameRepo) StateNames(context.Context, []uuid.UUID) (map[uuid.UUID][2]string, error) {
 	return f.states, nil
 }
-func (f *reportNameRepo) SubjectsByID(context.Context, []uuid.UUID) (map[uuid.UUID][2]string, error) {
+func (f *reportNameRepo) SubjectsByID(context.Context, *models.PlatformRecordFilter, []uuid.UUID) (map[uuid.UUID][2]string, error) {
 	return f.subjects, nil
 }
 
@@ -60,7 +60,7 @@ func TestRecordColumnsBeatFieldDefsOfTheSameKey(t *testing.T) {
 		{Key: "lead_score", Kind: models.PlatformKindNumber},
 	}
 
-	rows, err := s.platformReportRows(context.Background(), []models.PlatformRecord{rec}, fields)
+	rows, err := s.platformReportRows(context.Background(), &models.PlatformRecordFilter{}, []models.PlatformRecord{rec}, fields)
 	if err != nil {
 		t.Fatalf("build rows: %v", err)
 	}
@@ -93,6 +93,15 @@ func TestLinkAndListValuesRenderAsTextSomeoneCanRead(t *testing.T) {
 		account.String(), nil, nil, nil, subjects)
 	if got != "ACC-00003 - Rawabi Holding" {
 		t.Errorf("a link rendered as %v, want its reference and subject", got)
+	}
+
+	// A link the caller cannot resolve says so; printing the id would leak
+	// that the record exists.
+	hidden := uuid.New()
+	if got := platformReportValue(
+		models.PlatformFieldDef{Key: "account", Kind: models.PlatformKindLink},
+		hidden.String(), nil, nil, nil, subjects); got != platformReportUnresolved {
+		t.Errorf("an unreadable link rendered as %v, want a placeholder", got)
 	}
 
 	got = platformReportValue(

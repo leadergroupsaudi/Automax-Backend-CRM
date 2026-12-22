@@ -143,3 +143,29 @@ func TestReportRefusesASortKeyThatIsNotAnIdentifier(t *testing.T) {
 		t.Errorf("sort key returned %v, want ErrPlatformReportBadField", err)
 	}
 }
+
+// A link points at a record its holder may not be allowed to read: an
+// opportunity a salesperson owns can name an account owned by another body.
+// Resolving those ids unscoped would print that account's reference and name
+// into their report.
+func TestSubjectResolutionIsRestrictedToWhatTheCallerCanSee(t *testing.T) {
+	repo := &platformRecordRepository{db: platformDryRunDB(t)}
+	if _, err := repo.SubjectsByID(context.Background(), nil, []uuid.UUID{uuid.New()}); !errors.Is(err, ErrPlatformReportUnscoped) {
+		t.Fatalf("unscoped subject resolution returned %v, want ErrPlatformReportUnscoped", err)
+	}
+
+	sql := platformDryRunDB(t).ToSQL(func(tx *gorm.DB) *gorm.DB {
+		scope := &models.PlatformRecordFilter{
+			UserID:          uuid.New(),
+			PermissionCodes: []string{"platform:crm_opportunity:view"},
+		}
+		q, err := applyPlatformRecordFilters(tx.Model(&models.PlatformRecord{}), scope)
+		if err != nil {
+			t.Fatalf("scope: %v", err)
+		}
+		return q.Where("platform_records.id IN ?", []uuid.UUID{uuid.New()}).Find(&[]models.PlatformRecord{})
+	})
+	if !strings.Contains(sql, "visible_to") {
+		t.Errorf("the predicate subject resolution runs under does not restrict by visible_to:\n%s", sql)
+	}
+}

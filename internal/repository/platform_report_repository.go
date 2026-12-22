@@ -290,18 +290,38 @@ func platformReportPaging(page, limit int) (int, int) {
 	return page, limit
 }
 
-// SubjectsByID resolves record ids to [reference, subject] in ONE query. A
-// link field stores the id of the record it points at, and a report that
-// printed that id would be unreadable - an opportunity's account column has to
-// say the account's name.
+// SubjectsByID resolves record ids to [reference, subject] in ONE query, for
+// the records the CALLER can see.
 //
-// Deleted records are included deliberately: a link made before the target was
-// deleted is still part of what the record said at the time, and blanking the
-// column would make the report look like the field was never set.
-func (r *platformRecordRepository) SubjectsByID(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID][2]string, error) {
+// It runs through applyPlatformRecordFilters like every other read, and it
+// must: the ids come from link fields on records the caller can see, but the
+// records they POINT AT are not necessarily visible to them. An opportunity
+// readable by a salesperson can name an account owned by another body, and
+// resolving that id unscoped would print the account's reference and name into
+// their report. An id this returns nothing for is rendered as a placeholder by
+// the caller rather than as the id.
+//
+// Soft-deleted targets resolve to nothing for the same reason they do
+// everywhere else; the column then reads as unavailable rather than as a name
+// that no longer exists.
+func (r *platformRecordRepository) SubjectsByID(ctx context.Context, scope *models.PlatformRecordFilter, ids []uuid.UUID) (map[uuid.UUID][2]string, error) {
 	out := map[uuid.UUID][2]string{}
 	if len(ids) == 0 {
 		return out, nil
+	}
+	if scope == nil {
+		return nil, ErrPlatformReportUnscoped
+	}
+	// The scope's own type and record narrowing belong to the page that was
+	// read, not to the records it links to; everything else about the caller
+	// - identity, bodies, permission codes - still applies.
+	visible := *scope
+	visible.RecordTypeID = nil
+	visible.RecordID = nil
+
+	q, err := applyPlatformRecordFilters(r.db.WithContext(ctx).Model(&models.PlatformRecord{}), &visible)
+	if err != nil {
+		return nil, err
 	}
 	var rows []struct {
 		ID        uuid.UUID
@@ -309,11 +329,9 @@ func (r *platformRecordRepository) SubjectsByID(ctx context.Context, ids []uuid.
 		SubjectAr string
 		SubjectEn string
 	}
-	if err := r.db.WithContext(ctx).
-		Unscoped().
-		Table("platform_records").
-		Select("id, reference, subject_ar, subject_en").
-		Where("id IN ?", ids).
+	if err := q.
+		Select("platform_records.id, platform_records.reference, platform_records.subject_ar, platform_records.subject_en").
+		Where("platform_records.id IN ?", ids).
 		Scan(&rows).Error; err != nil {
 		return nil, fmt.Errorf("resolve platform record subjects: %w", err)
 	}
