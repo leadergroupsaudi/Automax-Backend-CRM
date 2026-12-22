@@ -1,0 +1,1990 @@
+package database
+
+import (
+	"encoding/json"
+	"fmt"
+	"log"
+	"strings"
+
+	"github.com/automax/backend/internal/models"
+	"github.com/google/uuid"
+	"gorm.io/datatypes"
+	"gorm.io/gorm"
+)
+
+const (
+	eoDirDrfStepKey       = "dir_drf_rework"
+	eoDirDrfRetireStepKey = "dir_drf_retire_drafting"
+	eoDirDrfRollupStepKey = "dir_drf_status_rollup"
+	eoDirDrfFixesStepKey  = "dir_drf_cff_fixes"
+	eoDirDrfRegisterStep  = "dir_drf_register"
+	eoDirDrfClosureStep   = "dir_drf_closure_fields"
+	eoDirDrfReasonsStep   = "dir_drf_reasons"
+	eoDirDrfNonCoopStep   = "dir_drf_non_cooperation"
+	eoDirDrfMeetingStep   = "dir_drf_noncoop_meeting"
+	eoDirDrfRaiseHEStep   = "dir_drf_noncoop_raise_he"
+	eoDirDrfEvidenceStep  = "dir_drf_closure_evidence"
+	eoDirDrfReceiptStep   = "dir_drf_receipt_form"
+	eoDirDrfBodiesStep    = "dir_drf_assignment_bodies"
+	eoDirDrfKindPlanStep  = "dir_drf_plan_for_decisions"
+	eoDirDrfPreviousStep  = "dir_drf_previous_link"
+	eoDirDrfAssigneeStep  = "dir_drf_assignment_assignee"
+	eoDirDrfAdminViewStep = "dir_drf_eo_admin_view"
+	eoPreviousLinkKey     = "eo_directive_previous"
+)
+
+type eoDirDrfStep struct {
+	key  string
+	run  func(*gorm.DB) error
+	done string
+}
+
+var eoDirDrfSteps = []eoDirDrfStep{
+	{eoDirDrfStepKey, eoSeedDirDrf, "record types reshaped to the Directives and Decisions CFF"},
+	{eoDirDrfRetireStepKey, eoDDRetireDrafting, "Draft Decision Study, Decision Record and Objection retired"},
+	{eoDirDrfRollupStepKey, eoDDStatusRollup, "parent status follows obstacles, assignments and the active plan"},
+	{eoDirDrfFixesStepKey, eoDDCFFFixes, "managers, receipt, assignment bodies, task plans and approving entity"},
+	{eoDirDrfRegisterStep, eoDDRegister, "completion roll-up, primary assignment, obstacle log and task defaults"},
+	{eoDirDrfClosureStep, eoDDClosureFields, "closure outcome asked at Closed so a decision completes when its assignments do"},
+	{eoDueWarningStepKey, eoEnableDueWarning, "due date warnings turned on for decisions and assignments"},
+	{eoDueEscalationStepKey, eoEnableDueEscalation, "late escalation turned on for decisions and assignments"},
+	{eoDirDrfReasonsStep, eoDDReasons, "late items need a reason and a corrective action; date, owner and scope changes need a reason; task owners start their tasks"},
+	{eoDirDrfNonCoopStep, eoDDNonCooperation, "task owners report an assistant who does not cooperate, inside the task"},
+	{eoDirDrfMeetingStep, eoDDNonCoopMeeting, "the Executive Office summons both parties, records the meeting and escalates when it is not resolved"},
+	{eoDirDrfRaiseHEStep, eoDDNonCoopRaiseHE, "only the Executive Office raises an unresolved dispute to H.E. and records his direction on his behalf"},
+	{eoDirDrfEvidenceStep, eoDDClosureEvidence, "a decision cannot close without its completion evidence"},
+	{eoDirDrfReceiptStep, eoDDReceiptForm, "receipt asks for the point of contact and optional notes; the receipt date is set to today"},
+	{eoDirDrfBodiesStep, eoDDAssignmentBodies, "supporting user defaults to the department head and can be changed; assignment due dates stay within the parent's; a record leaves Draft only with its owning-body assignment"},
+	{eoDirDrfKindPlanStep, eoDDPlanForDecisions, "the Plan field applies to decisions only; a directive never takes the plan route"},
+	{eoDirDrfPreviousStep, eoDDPreviousLink, "a selected previous decision or directive is saved as a link between the two records"},
+	{eoDirDrfAssigneeStep, eoDDAssignmentAssignee, "an assignment's assigned user is its point of contact, or the supporting user before receipt"},
+	{eoDirDrfAdminViewStep, eoDDAdminView, "the EO Administrator can view every EO record, of every department and classification"},
+}
+
+var eoDDRetiredDraftingTypes = []string{eoDraftStudyTypeKey, eoDecisionTypeKey, eoObjectionTypeKey}
+
+const (
+	eoObstacleTypeKey       = "eo_obstacle"
+	eoObstacleLinkKey       = "eo_obstacle_parent"
+	eoRetiredWorkflowSuffix = "_v1"
+)
+
+const (
+	eoDDPriorityOptions = `{"options":[` +
+		`{"value":"critical","label":"Critical","label_ar":"حرج"},` +
+		`{"value":"high","label":"High","label_ar":"عالي"},` +
+		`{"value":"medium","label":"Medium","label_ar":"متوسط"},` +
+		`{"value":"low","label":"Low","label_ar":"منخفض"}]}`
+	eoDDSourceOptions = `{"options":[` +
+		`{"value":"secretary_general","label":"Secretary General","label_ar":"الأمين العام"},` +
+		`{"value":"meeting","label":"Meeting","label_ar":"اجتماع"}]}`
+	eoDDRecordKindOptions = `{"options":[` +
+		`{"value":"decision","label":"Decision","label_ar":"قرار"},` +
+		`{"value":"directive","label":"Directive","label_ar":"توجيه"}]}`
+	eoDDPlanOptions = `{"options":[` +
+		`{"value":"plan","label":"Plan","label_ar":"خطة"},` +
+		`{"value":"no_need","label":"No need","label_ar":"لا حاجة"}]}`
+	eoDDRoleOptions = `{"options":[` +
+		`{"value":"primary","label":"Primary","label_ar":"رئيسي"},` +
+		`{"value":"supporting","label":"Supporting","label_ar":"مساند"}]}`
+)
+
+type eoDDField struct {
+	key, label, labelAr string
+	kind, provenance    string
+	required, rule      string
+	config              string
+	formula, recompute  string
+	help, helpAr        string
+	atStates            []string
+	keepLabel           bool
+}
+
+type eoDDNames struct {
+	workflow    string
+	states      map[string]string
+	transitions map[string]string
+}
+
+type eoDDType struct {
+	key          string
+	name, nameAr string
+	workflow     eoWorkflowSpec
+	arabic       eoDDNames
+	open         []string
+	fields       []eoDDField
+	drop         []string
+	capabilities string
+}
+
+var eoDDDirective = eoDDType{
+	key: eoDirectiveTypeKey, name: "Decision / Directive", nameAr: "القرارات والتوجيهات",
+	workflow: eoWorkflowSpec{
+		typeKey: eoDirectiveTypeKey, name: "EO Decision / Directive lifecycle",
+		states: []eoStateSpec{
+			{code: "draft", name: "Draft", stateType: eoStateInitial,
+				why: "Status 01, set at 1.4: the record is registered and routed."},
+			{code: "send_to_plan_adding", name: "Send to Plan Adding", stateType: eoStateNormal,
+				why: "Status 02, set at 3.1: the Office asks the entity to build a plan."},
+			{code: "send_to_approve_plan", name: "Send to Approve the Plan", stateType: eoStateNormal,
+				why: "Status 03, set at 3.3: the plan is submitted to the Office."},
+			{code: "plan_approved", name: "Plan Approved", stateType: eoStateNormal,
+				why: "Status 04, set at 3.4: the Office approved the plan."},
+			{code: "plan_rejected", name: "Plan Rejected", stateType: eoStateNormal,
+				why: "Status 05, set at Q2: the plan goes back to the entity."},
+			{code: "active", name: "Active", stateType: eoStateNormal,
+				why: "Status 06, set at 4.1: the work runs."},
+			{code: "obstacles", name: "Obstacles or Setback", stateType: eoStateNormal,
+				why: "Status 07, set at 5.2: an obstacle is open."},
+			{code: "completed", name: "Completed / Request for Closure", stateType: eoStateNormal,
+				why: "Status 08, set at 6.1: the outcome and evidence are submitted."},
+			{code: "closure_rejected", name: "Closure Rejected", stateType: eoStateNormal,
+				why: "Status 09, set at Q4: the evidence did not satisfy the Office."},
+			{code: "closed", name: "Closed", stateType: eoStateTerminal,
+				why: "Status 10, set at 6.3: closed and archived."},
+		},
+		transitions: []eoTransitionSpec{
+			{code: "send_for_plan", name: "Send for plan preparation", from: "draft", to: "send_to_plan_adding",
+				why: "3.1: Plan field is Plan."},
+			{code: "activate", name: "Assign directly", from: "draft", to: "active",
+				why: "Q1 no: a directive, or a decision whose Plan field is No need."},
+			{code: "submit_plan", name: "Submit plan for approval", from: "send_to_plan_adding", to: "send_to_approve_plan",
+				why: "3.3: the plan goes back to the Office."},
+			{code: "approve_plan", name: "Approve the plan", from: "send_to_approve_plan", to: "plan_approved",
+				why: "3.4: needs an approved Decision Plan."},
+			{code: "reject_plan", name: "Reject the plan", from: "send_to_approve_plan", to: "plan_rejected",
+				why: "Q2: the plan is incomplete.", requireComment: true},
+			{code: "resubmit_plan", name: "Resubmit the plan", from: "plan_rejected", to: "send_to_approve_plan",
+				why: "3.2 again: the entity finishes the plan."},
+			{code: "start_execution", name: "Start execution", from: "plan_approved", to: "active",
+				why: "4.1: tasks and delegates are assigned."},
+			{code: "report_obstacle", name: "Report an obstacle", from: "active", to: "obstacles",
+				why: "5.2: an obstacle is reported."},
+			{code: "resume", name: "Resume", from: "obstacles", to: "active",
+				why: "5.4: the Office acted on the obstacle.", requireComment: true},
+			{code: "request_closure", name: "Request closure", from: "active", to: "completed",
+				why: "6.1: outcome, completion date, deliverables and evidence are submitted."},
+			{code: "reject_closure", name: "Reject closure", from: "completed", to: "closure_rejected",
+				why: "Q4: the evidence does not satisfy the Office.", requireComment: true},
+			{code: "rework", name: "Resume work", from: "closure_rejected", to: "active",
+				why: "Q4 back to 4.2."},
+			{code: "close", name: "Close", from: "completed", to: "closed",
+				why: "6.3: the Office closes it after reviewing the evidence.", requireComment: true},
+		},
+	},
+	arabic: eoDDNames{
+		workflow: "دورة حياة القرارات والتوجيهات",
+		states: map[string]string{
+			"draft":                "مسودة",
+			"send_to_plan_adding":  "إرسال لإعداد الخطة",
+			"send_to_approve_plan": "إرسال لاعتماد الخطة",
+			"plan_approved":        "تم اعتماد الخطة",
+			"plan_rejected":        "تم رفض الخطة",
+			"active":               "جاري",
+			"obstacles":            "متعثر",
+			"completed":            "مكتمل / طلب اغلاق",
+			"closure_rejected":     "تم رفض الإغلاق",
+			"closed":               "مغلقة",
+		},
+		transitions: map[string]string{
+			"send_for_plan":   "إرسال لإعداد الخطة",
+			"activate":        "إسناد مباشر",
+			"submit_plan":     "تقديم الخطة للاعتماد",
+			"approve_plan":    "اعتماد الخطة",
+			"reject_plan":     "رفض الخطة",
+			"resubmit_plan":   "إعادة تقديم الخطة",
+			"start_execution": "بدء التنفيذ",
+			"report_obstacle": "الإبلاغ عن معوق",
+			"resume":          "استئناف",
+			"request_closure": "طلب الإغلاق",
+			"reject_closure":  "رفض الإغلاق",
+			"rework":          "استئناف العمل",
+			"close":           "إغلاق",
+		},
+	},
+	open: []string{"submit_plan", "resubmit_plan", "report_obstacle", "request_closure", "rework"},
+	fields: []eoDDField{
+		{key: "record_kind", label: "Record Type", labelAr: "نوع السجل",
+			kind: models.EOKindDropdown, provenance: models.EOProvenanceUser, required: models.EORequiredAlways, config: eoDDRecordKindOptions},
+		{key: "previous_record", label: "Link to Previous Decision/Directive", labelAr: "ربط بقرار أو توجيه سابق",
+			kind: models.EOKindLink, provenance: models.EOProvenanceUser, required: models.EORequiredNever, config: `{"target_type_key":"` + eoDirectiveTypeKey + `"}`},
+		{key: "description", label: "Decision/Directive Description", labelAr: "وصف القرار أو التوجيه",
+			kind: models.EOKindLongText, provenance: models.EOProvenanceUser, required: models.EORequiredAlways},
+		{key: "directive_origin", label: "Decision/Directive Source", labelAr: "مصدر القرار أو التوجيه",
+			kind: models.EOKindDropdown, provenance: models.EOProvenanceUser, required: models.EORequiredAlways, config: eoDDSourceOptions},
+		{key: "origin_date", label: "Decision Date", labelAr: "تاريخ القرار",
+			kind: models.EOKindDate, provenance: models.EOProvenanceUser, required: models.EORequiredAlways},
+		{key: "owning_body_id", label: "Organizational Unit Name", labelAr: "اسم الوحدة التنظيمية",
+			kind: models.EOKindOrgUnit, provenance: models.EOProvenanceUser, required: models.EORequiredAlways},
+		{key: "org_unit_manager", label: "Organizational Unit Manager Name", labelAr: "اسم مدير الوحدة التنظيمية",
+			kind: models.EOKindUser, provenance: models.EOProvenanceAuto, required: models.EORequiredNever},
+		{key: "priority", label: "Priority", labelAr: "الأولوية",
+			kind: models.EOKindDropdown, provenance: models.EOProvenanceUser, required: models.EORequiredAlways, config: eoDDPriorityOptions},
+		{key: "due_date", label: "Due Date", labelAr: "تاريخ الاستحقاق",
+			kind: models.EOKindDate, provenance: models.EOProvenanceUser, required: models.EORequiredAlways},
+		{key: "sensitivity", label: "Confidentiality Level", labelAr: "مستوى السرية",
+			kind: models.EOKindDropdown, provenance: models.EOProvenanceUser, required: models.EORequiredAlways},
+		{key: "plan_required", label: "Plan", labelAr: "الخطة",
+			kind: models.EOKindDropdown, provenance: models.EOProvenanceUser, required: models.EORequiredConditional,
+			rule: `record_kind == "decision"`, config: eoDDPlanOptions},
+		{key: "assigned_user_id", label: "Delegated To", labelAr: "مفوض إلى",
+			kind: models.EOKindUser, provenance: models.EOProvenanceUser, required: models.EORequiredAlways},
+		{key: "completion_rate", label: "Completion %", labelAr: "نسبة الإنجاز",
+			kind: models.EOKindPercent, provenance: models.EOProvenanceDerived, required: models.EORequiredNever,
+			formula:   "children_" + eoAssignmentTypeKey + "_avg_completion_rate",
+			recompute: `[{"scope":"child","type":"` + eoAssignmentTypeKey + `","field":"completion_rate","aggregates":["avg"]}]`},
+		{key: "implementation_outcome", label: "Decision Implementation Outcome", labelAr: "نتيجة تنفيذ القرار",
+			kind: models.EOKindLongText, provenance: models.EOProvenanceUser, atStates: []string{"completed"}},
+		{key: "actual_completion_date", label: "Actual Completion Date", labelAr: "تاريخ الإنجاز الفعلي",
+			kind: models.EOKindDate, provenance: models.EOProvenanceUser, atStates: []string{"completed"}},
+		{key: "final_deliverables", label: "Final Deliverables", labelAr: "المخرجات النهائية",
+			kind: models.EOKindLongText, provenance: models.EOProvenanceUser, atStates: []string{"completed"}},
+		{key: "completion_evidence", label: "Completion Evidence", labelAr: "أدلة الإنجاز",
+			kind: models.EOKindMultiFile, provenance: models.EOProvenanceUser, required: models.EORequiredNever},
+		{key: "closure_notes", label: "Closure Notes", labelAr: "ملاحظات الإغلاق",
+			kind: models.EOKindLongText, provenance: models.EOProvenanceUser, required: models.EORequiredNever},
+	},
+	drop: []string{"origin_record", "decision_reference", "directive_text", "required_outcome",
+		"expected_deliverable", "corrective_action", "verification_notes", "responsible_officer"},
+	capabilities: `[{"key":"unique_values","config":{"keys":["subject_ar","subject_en"]}},` +
+		`{"key":"plan_route","config":{"plan_type_key":"` + eoExecutionPlanTypeKey + `",` +
+		`"approved_states":["approved"],"plan_required_key":"plan_required","plan_required_values":["plan"],` +
+		`"plan_transitions":["send_for_plan"],"direct_transitions":["activate"],` +
+		`"approve_transitions":["approve_plan","start_execution"]}}]`,
+}
+
+var eoDDPlan = eoDDType{
+	key: eoExecutionPlanTypeKey, name: "Decision Plan", nameAr: "خطة القرار",
+	workflow: eoWorkflowSpec{
+		typeKey: eoExecutionPlanTypeKey, name: "EO Decision Plan lifecycle",
+		states: []eoStateSpec{
+			{code: "draft", name: "Draft", stateType: eoStateInitial, why: "3.2: the entity builds the plan."},
+			{code: "submitted", name: "Submitted", stateType: eoStateNormal, why: "3.3: the plan is with the Office."},
+			{code: "approved", name: "Approved", stateType: eoStateNormal, why: "3.4: approved, with the approver and date recorded."},
+			{code: "rejected", name: "Rejected", stateType: eoStateTerminal, why: "Q2: rejected; a new version is built and this one drives nothing."},
+			{code: "closed", name: "Closed", stateType: eoStateTerminal, why: "The plan is finished."},
+		},
+		transitions: []eoTransitionSpec{
+			{code: "submit", name: "Submit for approval", from: "draft", to: "submitted", why: "3.3."},
+			{code: "approve", name: "Approve the plan", from: "submitted", to: "approved", why: "3.4."},
+			{code: "reject", name: "Reject the plan", from: "submitted", to: "rejected", why: "Q2.", requireComment: true},
+			{code: "close", name: "Close", from: "approved", to: "closed", why: "The plan's work is done.", requireComment: true},
+		},
+	},
+	arabic: eoDDNames{
+		workflow: "دورة حياة خطة القرار",
+		states: map[string]string{
+			"draft": "مسودة", "submitted": "مقدمة للاعتماد", "approved": "معتمدة", "rejected": "مرفوضة", "closed": "مغلقة",
+		},
+		transitions: map[string]string{
+			"submit": "تقديم للاعتماد", "approve": "اعتماد الخطة", "reject": "رفض الخطة", "close": "إغلاق",
+		},
+	},
+	open: []string{"submit"},
+	fields: []eoDDField{
+		{key: "plan_name", label: "Plan Name", labelAr: "اسم الخطة",
+			kind: models.EOKindText, provenance: models.EOProvenanceUser, required: models.EORequiredAlways},
+		{key: "plan_summary", label: "Plan Description", labelAr: "وصف الخطة",
+			kind: models.EOKindLongText, provenance: models.EOProvenanceUser, required: models.EORequiredAlways},
+		{key: "plan_owner", label: "Plan Preparation Owner", labelAr: "مسؤول إعداد الخطة",
+			kind: models.EOKindUser, provenance: models.EOProvenanceUser, required: models.EORequiredAlways},
+		{key: "plan_start", label: "Plan Preparation Start Date", labelAr: "تاريخ بدء إعداد الخطة",
+			kind: models.EOKindDate, provenance: models.EOProvenanceUser, required: models.EORequiredAlways},
+		{key: "plan_submission_date", label: "Expected Plan Submission Date", labelAr: "التاريخ المتوقع لتقديم الخطة",
+			kind: models.EOKindDate, provenance: models.EOProvenanceUser, required: models.EORequiredAlways},
+		{key: "key_deliverables", label: "Key Deliverables", labelAr: "المخرجات الرئيسية",
+			kind: models.EOKindLongText, provenance: models.EOProvenanceUser, required: models.EORequiredAlways},
+		{key: "targets", label: "Targets", labelAr: "المستهدفات",
+			kind: models.EOKindLongText, provenance: models.EOProvenanceUser, required: models.EORequiredAlways},
+		{key: "monitoring_indicators", label: "Monitoring Indicators", labelAr: "مؤشرات المتابعة",
+			kind: models.EOKindLongText, provenance: models.EOProvenanceUser, required: models.EORequiredAlways},
+		{key: "key_risks", label: "Key Risks", labelAr: "المخاطر الرئيسية",
+			kind: models.EOKindLongText, provenance: models.EOProvenanceUser, required: models.EORequiredNever},
+		{key: "approved_by", label: "Plan Approved By", labelAr: "معتمد الخطة",
+			kind: models.EOKindUser, provenance: models.EOProvenanceUser, atStates: []string{"approved"}},
+		{key: "approval_date", label: "Plan Approval Date", labelAr: "تاريخ اعتماد الخطة",
+			kind: models.EOKindDate, provenance: models.EOProvenanceUser, atStates: []string{"approved"}},
+		{key: "supersedes", label: "Supersedes", labelAr: "تحل محل",
+			kind: models.EOKindLink, provenance: models.EOProvenanceUser, required: models.EORequiredNever,
+			config: `{"target_type_key":"` + eoExecutionPlanTypeKey + `"}`},
+		{key: "due_date", label: "Due Date", labelAr: "تاريخ الاستحقاق",
+			kind: models.EOKindDate, provenance: models.EOProvenanceAuto, required: models.EORequiredNever,
+			help: "The expected plan submission date.", helpAr: "التاريخ المتوقع لتقديم الخطة."},
+	},
+	drop:         []string{"plan_end", "total_weeks"},
+	capabilities: `[]`,
+}
+
+var eoDDAssignment = eoDDType{
+	key: eoAssignmentTypeKey, name: "Assignment", nameAr: "التكليف",
+	workflow: eoWorkflowSpec{
+		typeKey: eoAssignmentTypeKey, name: "EO Assignment lifecycle",
+		states: []eoStateSpec{
+			{code: "assigned", name: "Assigned", stateType: eoStateInitial, why: "2.2: opened for the body."},
+			{code: "active", name: "Active", stateType: eoStateNormal, why: "2.3 and 4.1: receipt confirmed and the work runs."},
+			{code: "obstacles", name: "Obstacles", stateType: eoStateNormal, why: "5.2: an obstacle is open on this assignment."},
+			{code: "completed", name: "Completed", stateType: eoStateNormal, why: "6.1: the body submits its evidence."},
+			{code: "verified", name: "Verified", stateType: eoStateTerminal, why: "6.2: the Office verifies this assignment."},
+		},
+		transitions: []eoTransitionSpec{
+			{code: "activate", name: "Confirm receipt and start", from: "assigned", to: "active",
+				why: "2.3 and rule D: no assignment goes Active before the plan is approved."},
+			{code: "report_obstacle", name: "Report an obstacle", from: "active", to: "obstacles", why: "5.2."},
+			{code: "resume", name: "Resume", from: "obstacles", to: "active", why: "5.4.", requireComment: true},
+			{code: "complete", name: "Mark completed", from: "active", to: "completed", why: "6.1."},
+			{code: "reject", name: "Reject and reopen", from: "completed", to: "active", why: "Rule E: only the failing assignment reopens.", requireComment: true},
+			{code: "verify", name: "Verify", from: "completed", to: "verified", why: "6.2.", requireComment: true},
+		},
+	},
+	arabic: eoDDNames{
+		workflow: "دورة حياة التكليف",
+		states: map[string]string{
+			"assigned": "مسند", "active": "جاري", "obstacles": "متعثر", "completed": "مكتمل", "verified": "تم التحقق",
+		},
+		transitions: map[string]string{
+			"activate": "تأكيد الاستلام والبدء", "report_obstacle": "الإبلاغ عن معوق", "resume": "استئناف",
+			"complete": "تحديد كمكتمل", "reject": "رفض وإعادة فتح", "verify": "تحقق",
+		},
+	},
+	open: []string{"activate", "report_obstacle", "complete"},
+	fields: []eoDDField{
+		{key: "assigned_body", label: "Assigned Body", labelAr: "الجهة المكلفة",
+			kind: models.EOKindOrgUnit, provenance: models.EOProvenanceUser, required: models.EORequiredAlways},
+		{key: "role", label: "Role", labelAr: "الدور",
+			kind: models.EOKindDropdown, provenance: models.EOProvenanceUser, required: models.EORequiredAlways, config: eoDDRoleOptions},
+		{key: "supporting_user", label: "Supporting User", labelAr: "المستخدم المساند",
+			kind: models.EOKindUser, provenance: models.EOProvenanceAuto, required: models.EORequiredNever},
+		{key: "start_date", label: "Planned Start Date", labelAr: "تاريخ البدء المخطط",
+			kind: models.EOKindDate, provenance: models.EOProvenanceUser, required: models.EORequiredAlways},
+		{key: "due_date", label: "Due Date", labelAr: "تاريخ الاستحقاق",
+			kind: models.EOKindDate, provenance: models.EOProvenanceUser, required: models.EORequiredNever,
+			help: "Defaults to the decision's due date and cannot be later.", helpAr: "يساوي تاريخ استحقاق القرار افتراضياً ولا يتجاوزه."},
+		{key: "scope", label: "Assignment Notes", labelAr: "ملاحظات التكليف",
+			kind: models.EOKindLongText, provenance: models.EOProvenanceUser, required: models.EORequiredNever},
+		{key: "assignment_owner", label: "Point of Contact", labelAr: "منسق الجهة",
+			kind: models.EOKindUser, provenance: models.EOProvenanceUser, atStates: []string{"active"}},
+		{key: "receipt_date", label: "Receipt Confirmation Date", labelAr: "تاريخ تأكيد الاستلام",
+			kind: models.EOKindDate, provenance: models.EOProvenanceUser, atStates: []string{"active"}},
+		{key: "receipt_notes", label: "Receipt Notes", labelAr: "ملاحظات الاستلام",
+			kind: models.EOKindLongText, provenance: models.EOProvenanceUser, required: models.EORequiredNever},
+		{key: "completion_rate", label: "Completion %", labelAr: "نسبة الإنجاز",
+			kind: models.EOKindPercent, provenance: models.EOProvenanceDerived, required: models.EORequiredNever,
+			formula:   "children_" + eoTaskTypeKey + "_avg_completion_rate",
+			recompute: `[{"scope":"child","type":"` + eoTaskTypeKey + `","field":"completion_rate","aggregates":["avg"]}]`},
+		{key: "evidence", label: "Evidence", labelAr: "الأدلة",
+			kind: models.EOKindMultiFile, provenance: models.EOProvenanceUser, required: models.EORequiredNever},
+		{key: "verified_by", label: "Verified by", labelAr: "تم التحقق بواسطة",
+			kind: models.EOKindUser, provenance: models.EOProvenanceUser, atStates: []string{"verified"}},
+		{key: "verified_on", label: "Verified on", labelAr: "تاريخ التحقق",
+			kind: models.EOKindDate, provenance: models.EOProvenanceUser, atStates: []string{"verified"}},
+	},
+	drop: []string{"from_stage", "evidence_note"},
+	capabilities: `[{"key":"plan_gate","config":{"plan_type_key":"` + eoExecutionPlanTypeKey + `",` +
+		`"approved_states":["approved"],"plan_required_key":"plan_required","plan_required_values":["plan"],` +
+		`"gate_transitions":["activate"]}}]`,
+}
+
+var eoDDObstacle = eoDDType{
+	key: eoObstacleTypeKey, name: "Obstacle", nameAr: "المعوق",
+	workflow: eoWorkflowSpec{
+		typeKey: eoObstacleTypeKey, name: "EO Obstacle lifecycle",
+		states: []eoStateSpec{
+			{code: "open", name: "Open", stateType: eoStateInitial, why: "5.2: reason, impact, support needed and evidence."},
+			{code: "action_proposed", name: "Corrective action proposed", stateType: eoStateNormal, why: "5.3: the body proposes the fix."},
+			{code: "actioned", name: "Actioned", stateType: eoStateNormal, why: "5.4: the Office acts on it."},
+			{code: "closed", name: "Closed", stateType: eoStateTerminal, why: "The obstacle cannot close without an Office action."},
+		},
+		transitions: []eoTransitionSpec{
+			{code: "propose_action", name: "Propose corrective action", from: "open", to: "action_proposed", why: "5.3."},
+			{code: "take_action", name: "Take an action", from: "action_proposed", to: "actioned", why: "5.4."},
+			{code: "take_action", name: "Take an action", from: "open", to: "actioned", why: "5.4: the Office may act before a proposal."},
+			{code: "close", name: "Close", from: "actioned", to: "closed", why: "The Office's action closes the obstacle.", requireComment: true},
+		},
+	},
+	arabic: eoDDNames{
+		workflow: "دورة حياة المعوق",
+		states: map[string]string{
+			"open": "مفتوح", "action_proposed": "تم اقتراح إجراء تصحيحي", "actioned": "تم اتخاذ إجراء", "closed": "مغلق",
+		},
+		transitions: map[string]string{
+			"propose_action": "اقتراح إجراء تصحيحي", "take_action": "اتخاذ إجراء", "close": "إغلاق",
+		},
+	},
+	open: []string{"propose_action"},
+	fields: []eoDDField{
+		{key: "obstacles_exist", label: "Obstacles Exists", labelAr: "وجود معوقات",
+			kind: models.EOKindText, provenance: models.EOProvenanceUser, required: models.EORequiredNever},
+		{key: "delay_reason", label: "Reason for Delay / Setback", labelAr: "سبب التأخير أو التعثر",
+			kind: models.EOKindLongText, provenance: models.EOProvenanceUser, required: models.EORequiredAlways},
+		{key: "blocker_impact", label: "Blocker Impact", labelAr: "أثر المعوق",
+			kind: models.EOKindLongText, provenance: models.EOProvenanceUser, required: models.EORequiredAlways},
+		{key: "corrective_action", label: "Corrective Action", labelAr: "الإجراء التصحيحي",
+			kind: models.EOKindLongText, provenance: models.EOProvenanceUser, atStates: []string{"action_proposed"}},
+		{key: "support_department", label: "Required Support Department", labelAr: "الجهة المطلوب دعمها",
+			kind: models.EOKindOrgUnit, provenance: models.EOProvenanceUser, required: models.EORequiredNever},
+		{key: "support_user", label: "Required Support User", labelAr: "المستخدم المطلوب دعمه",
+			kind: models.EOKindUser, provenance: models.EOProvenanceUser, required: models.EORequiredNever},
+		{key: "blocker_evidence", label: "Blocker Attachments / Evidence", labelAr: "مرفقات وأدلة المعوق",
+			kind: models.EOKindMultiFile, provenance: models.EOProvenanceUser, required: models.EORequiredNever},
+		{key: "obstacle_notes", label: "Additional Notes", labelAr: "ملاحظات إضافية",
+			kind: models.EOKindLongText, provenance: models.EOProvenanceUser, required: models.EORequiredNever},
+		{key: "office_action", label: "Office action", labelAr: "إجراء المكتب",
+			kind: models.EOKindLongText, provenance: models.EOProvenanceUser, atStates: []string{"actioned"}},
+		{key: "actioned_by", label: "Actioned by", labelAr: "اتخذ الإجراء",
+			kind: models.EOKindUser, provenance: models.EOProvenanceUser, atStates: []string{"actioned"}},
+		{key: "actioned_on", label: "Actioned on", labelAr: "تاريخ الإجراء",
+			kind: models.EOKindDate, provenance: models.EOProvenanceUser, atStates: []string{"actioned"}},
+	},
+	capabilities: `[]`,
+}
+
+var eoDDTaskFields = []eoDDField{
+	{key: "task_text", label: "Process description", labelAr: "وصف الإجراء",
+		kind: models.EOKindLongText, provenance: models.EOProvenanceUser, required: models.EORequiredAlways},
+	{key: "sequence", label: "Sequence", labelAr: "التسلسل",
+		kind: models.EOKindNumber, provenance: models.EOProvenanceUser, required: models.EORequiredNever},
+	{key: "parent_plan", label: "Parent plan", labelAr: "الخطة",
+		kind: models.EOKindLink, provenance: models.EOProvenanceUser, required: models.EORequiredNever,
+		config: `{"target_type_key":"` + eoExecutionPlanTypeKey + `"}`},
+	{key: "responsible_party", label: "Responsible Party", labelAr: "الجهة المسؤولة",
+		kind: models.EOKindOrgUnit, provenance: models.EOProvenanceDerived, required: models.EORequiredNever,
+		formula:   "ancestor_" + eoAssignmentTypeKey + "_assigned_body",
+		recompute: `[{"scope":"ancestor","type":"` + eoAssignmentTypeKey + `","field":"assigned_body"}]`},
+	{key: "time_standard_days", label: "Time Standard (days)", labelAr: "المعيار الزمني (أيام)",
+		kind: models.EOKindNumber, provenance: models.EOProvenanceUser, required: models.EORequiredNever},
+	{key: "planned_percent", label: "Planned %", labelAr: "النسبة المخططة",
+		kind: models.EOKindPercent, provenance: models.EOProvenanceUser, required: models.EORequiredNever},
+	{key: "completion_rate", label: "Actual %", labelAr: "النسبة الفعلية",
+		kind: models.EOKindPercent, provenance: models.EOProvenanceUser, required: models.EORequiredNever},
+	{key: "owner", label: "Assigned to", labelAr: "مسند إلى",
+		kind: models.EOKindUser, provenance: models.EOProvenanceUser, required: models.EORequiredAlways},
+}
+
+var eoDDInheritedOptionKeys = map[string]string{
+	"priority":         eoDDPriorityOptions,
+	"directive_origin": eoDDSourceOptions,
+}
+
+func seedEODirDrfWhenEnabled(db *gorm.DB, enabled bool) {
+	if !enabled {
+		return
+	}
+	var dir int64
+	if err := db.Model(&models.EORecordType{}).Where("key = ?", eoDirectiveTypeKey).Count(&dir).Error; err != nil {
+		log.Printf("EO DIR/DRF seed: could not check for %q: %v", eoDirectiveTypeKey, err)
+		return
+	}
+	if dir == 0 {
+		return
+	}
+	for _, step := range eoDirDrfSteps {
+		if !eoApplyDirDrfStep(db, step) {
+			return
+		}
+	}
+}
+
+func eoApplyDirDrfStep(db *gorm.DB, step eoDirDrfStep) bool {
+	var done int64
+	if err := db.Model(&models.EOSeedStep{}).Where("key = ?", step.key).Count(&done).Error; err != nil {
+		log.Printf("EO DIR/DRF seed %q: could not check whether it is applied: %v", step.key, err)
+		return false
+	}
+	if done > 0 {
+		return true
+	}
+	err := db.Transaction(func(tx *gorm.DB) error {
+		if err := step.run(tx); err != nil {
+			return err
+		}
+		return tx.Create(&models.EOSeedStep{Key: step.key}).Error
+	})
+	if err != nil {
+		log.Printf("EO DIR/DRF seed %q FAILED and was rolled back: %v", step.key, err)
+		return false
+	}
+	log.Printf("EO DIR/DRF seed: %s", step.done)
+	return true
+}
+
+func eoSeedDirDrf(tx *gorm.DB) error {
+	roles, err := eoPilotTransitionRoles(tx)
+	if err != nil {
+		return err
+	}
+	base, baseFields, err := eoPilotBase(tx)
+	if err != nil {
+		return err
+	}
+
+	var obstacles int64
+	if err := tx.Model(&models.EORecordType{}).Where("key = ?", eoObstacleTypeKey).Count(&obstacles).Error; err != nil {
+		return fmt.Errorf("check record type %q: %w", eoObstacleTypeKey, err)
+	}
+	if obstacles == 0 {
+		spec := eoPilotTypeSpec{
+			key: eoObstacleTypeKey, name: eoDDObstacle.name, icon: "alert-triangle",
+			mode: models.EOReferenceModeOwn, prefix: "OBS", pattern: "OBS-YYYY-NNNNN",
+		}
+		if err := eoSeedPilotTypes(tx, []eoPilotTypeSpec{spec}, base, baseFields); err != nil {
+			return err
+		}
+	}
+
+	for _, spec := range []eoDDType{eoDDDirective, eoDDPlan, eoDDAssignment, eoDDObstacle} {
+		if err := eoDDApplyType(tx, spec, baseFields, roles); err != nil {
+			return fmt.Errorf("record type %q: %w", spec.key, err)
+		}
+	}
+
+	task, err := eoDDTypeByKey(tx, eoTaskTypeKey)
+	if err != nil {
+		return err
+	}
+	if err := eoDDApplyFields(tx, task.ID, eoDDTaskFields, nil, baseFields); err != nil {
+		return fmt.Errorf("record type %q: %w", eoTaskTypeKey, err)
+	}
+	if err := tx.Model(&models.EORecordType{}).Where("id = ?", task.ID).
+		Update("capabilities", datatypes.JSON(`[]`)).Error; err != nil {
+		return fmt.Errorf("clear the capabilities of %q: %w", eoTaskTypeKey, err)
+	}
+	if err := eoMarkCapabilitiesConfigured(tx, eoTaskTypeKey); err != nil {
+		return err
+	}
+
+	for _, key := range []string{eoExecutionPlanTypeKey, eoAssignmentTypeKey, eoTaskTypeKey} {
+		if err := eoDDInheritedOptions(tx, key); err != nil {
+			return err
+		}
+	}
+
+	if err := eoDDRetireTypes(tx, eoStageTypeKey); err != nil {
+		return err
+	}
+
+	if err := eoDDLinkTypes(tx); err != nil {
+		return err
+	}
+	if err := eoSeedTypePermissions(tx); err != nil {
+		return err
+	}
+	return eoDDGrants(tx)
+}
+
+func eoDDRetireDrafting(tx *gorm.DB) error {
+	return eoDDRetireTypes(tx, eoDDRetiredDraftingTypes...)
+}
+
+func eoDDRetireTypes(tx *gorm.DB, keys ...string) error {
+	if err := tx.Model(&models.EORecordType{}).Where("key IN ?", keys).
+		Update("is_active", false).Error; err != nil {
+		return fmt.Errorf("retire record types %v: %w", keys, err)
+	}
+	return nil
+}
+
+func eoDDTypeByKey(tx *gorm.DB, key string) (models.EORecordType, error) {
+	var t models.EORecordType
+	if err := tx.Where("key = ?", key).Limit(1).Find(&t).Error; err != nil {
+		return t, fmt.Errorf("read record type %q: %w", key, err)
+	}
+	if t.ID == uuid.Nil {
+		return t, fmt.Errorf("record type %q is not seeded", key)
+	}
+	return t, nil
+}
+
+func eoDDApplyType(tx *gorm.DB, spec eoDDType, baseFields []models.EOFieldDef, roles []models.Role) error {
+	t, err := eoDDTypeByKey(tx, spec.key)
+	if err != nil {
+		return err
+	}
+	if err := tx.Model(&models.EORecordType{}).Where("id = ?", t.ID).Updates(map[string]any{
+		"name": spec.name, "name_ar": spec.nameAr, "capabilities": datatypes.JSON(spec.capabilities),
+	}).Error; err != nil {
+		return fmt.Errorf("rename and configure: %w", err)
+	}
+	if err := eoMarkCapabilitiesConfigured(tx, spec.key); err != nil {
+		return err
+	}
+	states, err := eoDDReplaceWorkflow(tx, spec, roles)
+	if err != nil {
+		return err
+	}
+	if len(spec.drop) > 0 {
+		if err := tx.Where("record_type_id = ? AND key IN ?", t.ID, spec.drop).Delete(&models.EOFieldDef{}).Error; err != nil {
+			return fmt.Errorf("remove fields %v: %w", spec.drop, err)
+		}
+	}
+	return eoDDApplyFields(tx, t.ID, spec.fields, states, baseFields)
+}
+
+func eoDDReplaceWorkflow(tx *gorm.DB, spec eoDDType, roles []models.Role) (map[string]uuid.UUID, error) {
+	code := eoWorkflowCode(spec.key)
+	var old models.Workflow
+	if err := tx.Where("code = ?", code).Limit(1).Find(&old).Error; err != nil {
+		return nil, fmt.Errorf("read workflow %q: %w", code, err)
+	}
+	if old.ID != uuid.Nil {
+		if err := tx.Model(&models.Workflow{}).Where("id = ?", old.ID).Updates(map[string]any{
+			"code":      code + eoRetiredWorkflowSuffix,
+			"name":      eoTruncate(old.Name+" (retired)", 100),
+			"is_active": false,
+		}).Error; err != nil {
+			return nil, fmt.Errorf("retire workflow %q: %w", code, err)
+		}
+	}
+	if err := eoSeedOnePilotWorkflow(tx, spec.workflow, roles, nil); err != nil {
+		return nil, fmt.Errorf("workflow %q: %w", code, err)
+	}
+	var wf models.Workflow
+	if err := tx.Where("code = ?", code).Limit(1).Find(&wf).Error; err != nil {
+		return nil, fmt.Errorf("read workflow %q: %w", code, err)
+	}
+	if err := tx.Model(&models.Workflow{}).Where("id = ?", wf.ID).Updates(map[string]any{
+		"name_ar":     spec.arabic.workflow,
+		"description": "From the client's CFF EO-DIR/DRF, Directives and Decisions (December 2026).",
+	}).Error; err != nil {
+		return nil, fmt.Errorf("describe workflow %q: %w", code, err)
+	}
+
+	var states []models.WorkflowState
+	if err := tx.Where("workflow_id = ?", wf.ID).Find(&states).Error; err != nil {
+		return nil, fmt.Errorf("read states of %q: %w", code, err)
+	}
+	ids := make(map[string]uuid.UUID, len(states))
+	why := map[string]string{}
+	for _, st := range spec.workflow.states {
+		why[st.code] = st.why
+	}
+	for _, st := range states {
+		ids[st.Code] = st.ID
+		if err := tx.Model(&models.WorkflowState{}).Where("id = ?", st.ID).Updates(map[string]any{
+			"name_ar":               spec.arabic.states[st.Code],
+			"description":           eoTruncate(why[st.Code], 500),
+			"description_ar":        eoTruncate(why[st.Code], 500),
+			"eo_client_unconfirmed": false,
+		}).Error; err != nil {
+			return nil, fmt.Errorf("name state %q: %w", st.Code, err)
+		}
+	}
+
+	var transitions []models.WorkflowTransition
+	if err := tx.Where("workflow_id = ?", wf.ID).Find(&transitions).Error; err != nil {
+		return nil, fmt.Errorf("read transitions of %q: %w", code, err)
+	}
+	for i := range transitions {
+		tr := &transitions[i]
+		if ar := spec.arabic.transitions[tr.Code]; ar != "" {
+			if err := tx.Model(&models.WorkflowTransition{}).Where("id = ?", tr.ID).Update("name_ar", ar).Error; err != nil {
+				return nil, fmt.Errorf("name transition %q: %w", tr.Code, err)
+			}
+		}
+		for _, open := range spec.open {
+			if tr.Code == open {
+				if err := tx.Model(tr).Association("AllowedRoles").Clear(); err != nil {
+					return nil, fmt.Errorf("open transition %q to the assignee: %w", tr.Code, err)
+				}
+			}
+		}
+	}
+	return ids, nil
+}
+
+func eoDDApplyFields(tx *gorm.DB, typeID uuid.UUID, fields []eoDDField, states map[string]uuid.UUID, baseFields []models.EOFieldDef) error {
+	for i, f := range fields {
+		required := f.required
+		atStates := datatypes.JSON(`[]`)
+		if len(f.atStates) > 0 {
+			ids := make([]uuid.UUID, 0, len(f.atStates))
+			for _, code := range f.atStates {
+				id, ok := states[code]
+				if !ok {
+					return fmt.Errorf("field %q is required at state %q, which the workflow does not declare", f.key, code)
+				}
+				ids = append(ids, id)
+			}
+			raw, err := json.Marshal(ids)
+			if err != nil {
+				return err
+			}
+			atStates = datatypes.JSON(raw)
+			required = models.EORequiredAtState
+		}
+		if (required == models.EORequiredConditional) != (strings.TrimSpace(f.rule) != "") {
+			return fmt.Errorf("field %q: a conditional needs a rule and a rule needs a conditional", f.key)
+		}
+		if (f.provenance == models.EOProvenanceDerived) != (strings.TrimSpace(f.formula) != "") {
+			return fmt.Errorf("field %q: a derived field needs a formula and a formula needs a derived field", f.key)
+		}
+		recompute := f.recompute
+		if recompute == "" {
+			recompute = `[]`
+		}
+		updates := map[string]any{
+			"label":                 f.label,
+			"label_ar":              f.labelAr,
+			"kind":                  f.kind,
+			"provenance":            f.provenance,
+			"required_mode":         required,
+			"required_rule":         f.rule,
+			"required_at_state_ids": atStates,
+			"formula":               f.formula,
+			"recompute_on":          datatypes.JSON(recompute),
+			"sort_order":            100 + i,
+			"help_text":             f.help,
+			"help_text_ar":          f.helpAr,
+			"ar_untranslated":       true,
+		}
+		if f.config != "" {
+			updates["config"] = datatypes.JSON(f.config)
+		}
+
+		var existing models.EOFieldDef
+		if err := tx.Where("record_type_id = ? AND key = ?", typeID, f.key).Limit(1).Find(&existing).Error; err != nil {
+			return fmt.Errorf("read field %q: %w", f.key, err)
+		}
+		if existing.ID != uuid.Nil {
+			if err := tx.Model(&models.EOFieldDef{}).Where("id = ?", existing.ID).Updates(updates).Error; err != nil {
+				return fmt.Errorf("update field %q: %w", f.key, err)
+			}
+			continue
+		}
+		def := models.EOFieldDef{ID: uuid.New(), RecordTypeID: typeID, Key: f.key, Kind: f.kind, Config: datatypes.JSON(`{}`)}
+		if src, ok := eoFindFieldDef(baseFields, f.key); ok {
+			def.Config = src.Config
+			def.IsIndexed = src.IsIndexed
+		}
+		if f.config != "" {
+			def.Config = datatypes.JSON(f.config)
+		}
+		def.Label, def.LabelAr = f.label, f.labelAr
+		if err := tx.Create(&def).Error; err != nil {
+			return fmt.Errorf("create field %q: %w", f.key, err)
+		}
+		if err := tx.Model(&models.EOFieldDef{}).Where("id = ?", def.ID).Updates(updates).Error; err != nil {
+			return fmt.Errorf("configure field %q: %w", f.key, err)
+		}
+	}
+	return nil
+}
+
+func eoDDInheritedOptions(tx *gorm.DB, typeKey string) error {
+	t, err := eoDDTypeByKey(tx, typeKey)
+	if err != nil {
+		return err
+	}
+	for key, cfg := range eoDDInheritedOptionKeys {
+		if err := tx.Model(&models.EOFieldDef{}).Where("record_type_id = ? AND key = ?", t.ID, key).
+			Update("config", datatypes.JSON(cfg)).Error; err != nil {
+			return fmt.Errorf("refresh the options of %s.%s: %w", typeKey, key, err)
+		}
+	}
+	return nil
+}
+
+func eoDDLinkTypes(tx *gorm.DB) error {
+	dir, err := eoDDTypeByKey(tx, eoDirectiveTypeKey)
+	if err != nil {
+		return err
+	}
+	asg, err := eoDDTypeByKey(tx, eoAssignmentTypeKey)
+	if err != nil {
+		return err
+	}
+	obs, err := eoDDTypeByKey(tx, eoObstacleTypeKey)
+	if err != nil {
+		return err
+	}
+	target, err := json.Marshal([]string{dir.ID.String()})
+	if err != nil {
+		return err
+	}
+	if err := tx.Model(&models.EOLinkType{}).Where("key = ?", eoAssignmentLinkKey).Updates(map[string]any{
+		"target_type_ids": datatypes.JSON(target),
+		"label":           "Parent decision or directive",
+		"label_ar":        "القرار أو التوجيه",
+	}).Error; err != nil {
+		return fmt.Errorf("point %q at the decision: %w", eoAssignmentLinkKey, err)
+	}
+
+	var n int64
+	if err := tx.Model(&models.EOLinkType{}).Where("key = ?", eoObstacleLinkKey).Count(&n).Error; err != nil {
+		return fmt.Errorf("check link type %q: %w", eoObstacleLinkKey, err)
+	}
+	if n > 0 {
+		return nil
+	}
+	lt, err := eoLinkTypeRow(eoLinkTypeSpec{
+		key: eoObstacleLinkKey, label: "Blocked assignment or decision",
+		childTypeKey: eoObstacleTypeKey, parentTypeKeys: []string{eoAssignmentTypeKey, eoDirectiveTypeKey},
+		cardinality: models.EOCardinalityOne, blocksClosure: true,
+	}, map[string]uuid.UUID{eoObstacleTypeKey: obs.ID, eoAssignmentTypeKey: asg.ID, eoDirectiveTypeKey: dir.ID})
+	if err != nil {
+		return err
+	}
+	lt.LabelAr = "التكليف أو القرار المتعثر"
+	if err := tx.Create(&lt).Error; err != nil {
+		return fmt.Errorf("create link type %q: %w", eoObstacleLinkKey, err)
+	}
+	return nil
+}
+
+var eoDDRoleGrants = []struct {
+	role  string
+	codes []string
+}{
+	{"department_user", []string{
+		"eo:create",
+		models.EOTypePermissionCode(eoObstacleTypeKey, models.EOTypePermissionView),
+		models.EOTypePermissionCode(eoObstacleTypeKey, models.EOTypePermissionCreate),
+		models.EOTypePermissionCode(eoObstacleTypeKey, models.EOTypePermissionUpdate),
+		models.EOTypePermissionCode(eoExecutionPlanTypeKey, models.EOTypePermissionView),
+		models.EOTypePermissionCode(eoExecutionPlanTypeKey, models.EOTypePermissionCreate),
+		models.EOTypePermissionCode(eoExecutionPlanTypeKey, models.EOTypePermissionUpdate),
+		models.EOTypePermissionCode(eoTaskTypeKey, models.EOTypePermissionCreate),
+		models.EOTypePermissionCode(eoDirectiveTypeKey, models.EOTypePermissionView),
+	}},
+	{"escalation_manager", []string{
+		models.EOTypePermissionCode(eoObstacleTypeKey, models.EOTypePermissionView),
+		models.EOTypePermissionCode(eoObstacleTypeKey, models.EOTypePermissionUpdate),
+	}},
+	{"head_of_office", []string{
+		models.EOTypePermissionCode(eoObstacleTypeKey, models.EOTypePermissionView),
+	}},
+}
+
+func eoDDGrants(tx *gorm.DB) error {
+	for _, g := range eoDDRoleGrants {
+		var role models.Role
+		if err := tx.Where("code = ?", g.role).Limit(1).Find(&role).Error; err != nil {
+			return fmt.Errorf("read role %q: %w", g.role, err)
+		}
+		if role.ID == uuid.Nil {
+			log.Printf("EO DIR/DRF seed: role %q not found; its grants were skipped", g.role)
+			continue
+		}
+		var perms []models.Permission
+		if err := tx.Where("code IN ?", g.codes).Find(&perms).Error; err != nil {
+			return fmt.Errorf("read permissions for %q: %w", g.role, err)
+		}
+		if len(perms) == 0 {
+			continue
+		}
+		if err := tx.Model(&role).Association("Permissions").Append(perms); err != nil {
+			return fmt.Errorf("grant permissions to %q: %w", g.role, err)
+		}
+	}
+	return nil
+}
+
+const (
+	eoDDDirectiveRollup = `{"key":"status_rollup","config":{` +
+		`"obstacle_type_key":"` + eoObstacleTypeKey + `","obstacle_via":["` + eoAssignmentTypeKey + `"],` +
+		`"obstacle_transition":"report_obstacle","resume_transition":"resume",` +
+		`"work_type_key":"` + eoAssignmentTypeKey + `","start_transitions":["start_execution","activate"],"start_states":["active"],` +
+		`"done_transition":"request_closure","done_states":["completed","verified"],` +
+		`"reopen_transition":"reject_closure","reopen_states":["completed"],"child_reopen_transition":"reject",` +
+		`"plan_type_key":"` + eoExecutionPlanTypeKey + `",` +
+		`"plan_transitions":{"submitted":["submit_plan","resubmit_plan"],"approved":["approve_plan"],"rejected":["reject_plan"]}}}`
+	eoDDAssignmentRollup = `{"key":"status_rollup","config":{` +
+		`"obstacle_type_key":"` + eoObstacleTypeKey + `","obstacle_transition":"report_obstacle","resume_transition":"resume"}}`
+	eoDDPlanVersion = `[{"key":"plan_version","config":{"plan_type_key":"` + eoExecutionPlanTypeKey + `","redo_states":["rejected"]}}]`
+)
+
+var eoDDPlanVersionFields = []eoDDField{
+	{key: "version", label: "Version", labelAr: "الإصدار",
+		kind: models.EOKindNumber, provenance: models.EOProvenanceAuto, required: models.EORequiredNever,
+		help: "Increments each time a rejected plan is redone.", helpAr: "يزداد في كل مرة تُعاد فيها خطة مرفوضة."},
+	{key: "is_active", label: "Is active", labelAr: "نشطة",
+		kind: models.EOKindYesNo, provenance: models.EOProvenanceAuto, required: models.EORequiredNever,
+		help: "Exactly one active plan per decision; a superseded version drives nothing.", helpAr: "خطة نشطة واحدة لكل قرار؛ النسخة السابقة لا تؤثر."},
+}
+
+func eoDDAppendCapability(list, entry string) string {
+	list = strings.TrimSpace(list)
+	if list == "" || list == "[]" {
+		return "[" + entry + "]"
+	}
+	return strings.TrimSuffix(list, "]") + "," + entry + "]"
+}
+
+func eoDDSetCapabilities(tx *gorm.DB, key, caps string) error {
+	if err := tx.Model(&models.EORecordType{}).Where("key = ?", key).
+		Update("capabilities", datatypes.JSON(caps)).Error; err != nil {
+		return fmt.Errorf("configure the capabilities of %q: %w", key, err)
+	}
+	return eoMarkCapabilitiesConfigured(tx, key)
+}
+
+func eoDDStateIDs(tx *gorm.DB, typeKey string, codes ...string) (datatypes.JSON, error) {
+	var wf models.Workflow
+	if err := tx.Where("code = ?", eoWorkflowCode(typeKey)).Limit(1).Find(&wf).Error; err != nil {
+		return nil, fmt.Errorf("read workflow of %q: %w", typeKey, err)
+	}
+	if wf.ID == uuid.Nil {
+		return nil, fmt.Errorf("record type %q has no workflow", typeKey)
+	}
+	var states []models.WorkflowState
+	if err := tx.Where("workflow_id = ? AND code IN ?", wf.ID, codes).Find(&states).Error; err != nil {
+		return nil, fmt.Errorf("read states of %q: %w", typeKey, err)
+	}
+	if len(states) != len(codes) {
+		return nil, fmt.Errorf("workflow of %q lacks one of the states %v", typeKey, codes)
+	}
+	ids := make([]uuid.UUID, len(states))
+	for i := range states {
+		ids[i] = states[i].ID
+	}
+	raw, err := json.Marshal(ids)
+	if err != nil {
+		return nil, err
+	}
+	return datatypes.JSON(raw), nil
+}
+
+func eoDDStatusRollup(tx *gorm.DB) error {
+	if err := eoDDSetCapabilities(tx, eoDirectiveTypeKey, eoDDAppendCapability(eoDDDirective.capabilities, eoDDDirectiveRollup)); err != nil {
+		return err
+	}
+	if err := eoDDSetCapabilities(tx, eoAssignmentTypeKey, eoDDAppendCapability(eoDDAssignment.capabilities, eoDDAssignmentRollup)); err != nil {
+		return err
+	}
+	if err := eoDDSetCapabilities(tx, eoExecutionPlanTypeKey, eoDDPlanVersion); err != nil {
+		return err
+	}
+
+	plan, err := eoDDTypeByKey(tx, eoExecutionPlanTypeKey)
+	if err != nil {
+		return err
+	}
+	_, baseFields, err := eoPilotBase(tx)
+	if err != nil {
+		return err
+	}
+	if err := eoDDApplyFields(tx, plan.ID, eoDDPlanVersionFields, nil, baseFields); err != nil {
+		return fmt.Errorf("record type %q: %w", eoExecutionPlanTypeKey, err)
+	}
+	for i, key := range []string{"version", "is_active"} {
+		if err := tx.Model(&models.EOFieldDef{}).Where("record_type_id = ? AND key = ?", plan.ID, key).
+			Update("sort_order", 200+i).Error; err != nil {
+			return fmt.Errorf("order field %q: %w", key, err)
+		}
+	}
+	if err := tx.Model(&models.EOFieldDef{}).Where("record_type_id = ? AND key = ?", plan.ID, "supersedes").
+		Update("provenance", models.EOProvenanceAuto).Error; err != nil {
+		return fmt.Errorf("make %q engine-written: %w", "supersedes", err)
+	}
+
+	obs, err := eoDDTypeByKey(tx, eoObstacleTypeKey)
+	if err != nil {
+		return err
+	}
+	ids, err := eoDDStateIDs(tx, eoObstacleTypeKey, "action_proposed", "actioned", "closed")
+	if err != nil {
+		return err
+	}
+	if err := tx.Model(&models.EOFieldDef{}).Where("record_type_id = ? AND key = ?", obs.ID, "corrective_action").
+		Updates(map[string]any{"required_mode": models.EORequiredAtState, "required_at_state_ids": ids}).Error; err != nil {
+		return fmt.Errorf("require %q until the obstacle closes: %w", "corrective_action", err)
+	}
+	if err := eoDDInheritDecisionFields(tx, obs); err != nil {
+		return err
+	}
+
+	if err := tx.Model(&models.EOLinkType{}).Where("key = ?", eoExecutionPlanLinkKey).
+		Update("blocks_parent_closure", false).Error; err != nil {
+		return fmt.Errorf("stop %q from blocking closure: %w", eoExecutionPlanLinkKey, err)
+	}
+	for _, fc := range eoDDTransitionFields {
+		if err := eoDDDeclareFieldChanges(tx, fc.typeKey, fc.transition, fc.keys...); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+var eoDDTransitionFields = []struct {
+	typeKey, transition string
+	keys                []string
+}{
+	{eoExecutionPlanTypeKey, "approve", []string{"approved_by", "approval_date"}},
+	{eoAssignmentTypeKey, "activate", []string{"assignment_owner", "receipt_date"}},
+	{eoAssignmentTypeKey, "verify", []string{"verified_by", "verified_on"}},
+	{eoDirectiveTypeKey, "request_closure", []string{"implementation_outcome", "actual_completion_date", "final_deliverables"}},
+	{eoObstacleTypeKey, "propose_action", []string{"corrective_action"}},
+	{eoObstacleTypeKey, "take_action", []string{"corrective_action", "office_action", "actioned_by", "actioned_on"}},
+}
+
+func eoDDDeclareFieldChanges(tx *gorm.DB, typeKey, transitionCode string, keys ...string) error {
+	ty, err := eoDDTypeByKey(tx, typeKey)
+	if err != nil {
+		return err
+	}
+	var wf models.Workflow
+	if err := tx.Where("code = ?", eoWorkflowCode(typeKey)).Limit(1).Find(&wf).Error; err != nil {
+		return fmt.Errorf("read workflow of %q: %w", typeKey, err)
+	}
+	if wf.ID == uuid.Nil {
+		return fmt.Errorf("record type %q has no workflow", typeKey)
+	}
+	var transitions []models.WorkflowTransition
+	if err := tx.Where("workflow_id = ? AND code = ?", wf.ID, transitionCode).Find(&transitions).Error; err != nil {
+		return fmt.Errorf("read transition %q of %q: %w", transitionCode, typeKey, err)
+	}
+	if len(transitions) == 0 {
+		return fmt.Errorf("workflow of %q has no transition %q", typeKey, transitionCode)
+	}
+	for _, tr := range transitions {
+		for i, key := range keys {
+			var def models.EOFieldDef
+			if err := tx.Where("record_type_id = ? AND key = ?", ty.ID, key).Limit(1).Find(&def).Error; err != nil {
+				return fmt.Errorf("read field %s.%s: %w", typeKey, key, err)
+			}
+			if def.ID == uuid.Nil {
+				if err := tx.Joins("JOIN eo_record_types rt ON rt.id = eo_field_defs.record_type_id").
+					Where("rt.key = ? AND eo_field_defs.key = ?", eoBaseTypeKey, key).Limit(1).Find(&def).Error; err != nil {
+					return fmt.Errorf("read field %s.%s: %w", eoBaseTypeKey, key, err)
+				}
+			}
+			if def.ID == uuid.Nil {
+				return fmt.Errorf("%s has no field %q to declare on %q", typeKey, key, transitionCode)
+			}
+			var n int64
+			if err := tx.Model(&models.TransitionFieldChange{}).
+				Where("transition_id = ? AND field_name = ?", tr.ID, key).Count(&n).Error; err != nil {
+				return fmt.Errorf("check field change %q of %q: %w", key, transitionCode, err)
+			}
+			if n > 0 {
+				continue
+			}
+			if err := tx.Create(&models.TransitionFieldChange{
+				ID: uuid.New(), TransitionID: tr.ID, FieldName: key,
+				Label: def.Label, LabelAr: def.LabelAr, SortOrder: i + 1,
+			}).Error; err != nil {
+				return fmt.Errorf("declare field change %q on %q: %w", key, transitionCode, err)
+			}
+		}
+	}
+	return nil
+}
+
+const (
+	eoDDDirectiveManager = `{"key":"body_manager","config":{"pairs":[{"body_key":"owning_body_id","manager_key":"org_unit_manager"}]}}`
+	eoDDAssignmentExtras = `{"key":"body_manager","config":{"pairs":[{"body_key":"assigned_body","manager_key":"supporting_user"}]}},` +
+		`{"key":"assignment_bodies","config":{"assignment_type_key":"` + eoAssignmentTypeKey + `","decision_type_key":"` + eoDirectiveTypeKey + `",` +
+		`"body_key":"assigned_body","role_key":"role","primary_value":"primary","owner_key":"owning_body_id"}}`
+	eoDDTaskPlan = `[{"key":"task_plan","config":{"task_type_key":"` + eoTaskTypeKey + `","assignment_type_key":"` + eoAssignmentTypeKey + `",` +
+		`"decision_type_key":"` + eoDirectiveTypeKey + `","plan_type_key":"` + eoExecutionPlanTypeKey + `","plan_key":"parent_plan",` +
+		`"plan_required_key":"plan_required","plan_required_values":["plan"],"rejected_states":["rejected"]}}]`
+)
+
+func eoDDInheritDecisionFields(tx *gorm.DB, child models.EORecordType) error {
+	dir, err := eoDDTypeByKey(tx, eoDirectiveTypeKey)
+	if err != nil {
+		return err
+	}
+	for _, key := range []string{"priority", "sensitivity", "owning_body_id"} {
+		var own models.EOFieldDef
+		if err := tx.Where("record_type_id = ? AND key = ?", child.ID, key).Limit(1).Find(&own).Error; err != nil {
+			return fmt.Errorf("read %s.%s: %w", child.Key, key, err)
+		}
+		if own.ID != uuid.Nil {
+			continue
+		}
+		sources := []uuid.UUID{dir.ID}
+		if child.ParentTypeID != nil {
+			sources = append(sources, *child.ParentTypeID)
+		}
+		src, err := eoPlanSourceDef(tx, key, sources...)
+		if err != nil {
+			return err
+		}
+		if src.ID == uuid.Nil {
+			continue
+		}
+		def := eoPlanDerivedFrom(child.ID, src, key)
+		def.ID = uuid.New()
+		def.HelpText = "Taken from the decision."
+		def.HelpTextAr = "مأخوذ من القرار."
+		if err := tx.Create(&def).Error; err != nil {
+			return fmt.Errorf("derive %s.%s from the decision: %w", child.Key, key, err)
+		}
+	}
+	return nil
+}
+
+func eoDDCFFFixes(tx *gorm.DB) error {
+	dirCaps := eoDDAppendCapability(eoDDAppendCapability(eoDDDirective.capabilities, eoDDDirectiveRollup), eoDDDirectiveManager)
+	if err := eoDDSetCapabilities(tx, eoDirectiveTypeKey, dirCaps); err != nil {
+		return err
+	}
+	asgCaps := eoDDAppendCapability(eoDDAppendCapability(eoDDAssignment.capabilities, eoDDAssignmentRollup), eoDDAssignmentExtras)
+	if err := eoDDSetCapabilities(tx, eoAssignmentTypeKey, asgCaps); err != nil {
+		return err
+	}
+	if err := eoDDSetCapabilities(tx, eoTaskTypeKey, eoDDTaskPlan); err != nil {
+		return err
+	}
+	task, err := eoDDTypeByKey(tx, eoTaskTypeKey)
+	if err != nil {
+		return err
+	}
+	if err := eoDDInheritDecisionFields(tx, task); err != nil {
+		return err
+	}
+	if err := eoDDReceiptStep(tx); err != nil {
+		return err
+	}
+
+	plan, err := eoDDTypeByKey(tx, eoExecutionPlanTypeKey)
+	if err != nil {
+		return err
+	}
+	_, baseFields, err := eoPilotBase(tx)
+	if err != nil {
+		return err
+	}
+	approving := []eoDDField{{key: "approving_body", label: "Approving Entity", labelAr: "الجهة المعتمدة",
+		kind: models.EOKindOrgUnit, provenance: models.EOProvenanceUser, required: models.EORequiredNever,
+		help: "The entity that approved the plan, where it was not a person.", helpAr: "الجهة التي اعتمدت الخطة إن لم يعتمدها شخص."}}
+	if err := eoDDApplyFields(tx, plan.ID, approving, nil, baseFields); err != nil {
+		return fmt.Errorf("record type %q: %w", eoExecutionPlanTypeKey, err)
+	}
+	if err := tx.Model(&models.EOFieldDef{}).Where("record_type_id = ? AND key = ?", plan.ID, "approving_body").
+		Update("sort_order", 150).Error; err != nil {
+		return fmt.Errorf("order field %q: %w", "approving_body", err)
+	}
+	return eoDDDeclareFieldChanges(tx, eoExecutionPlanTypeKey, "approve", "approving_body")
+}
+
+func eoDDReceiptStep(tx *gorm.DB) error {
+	var wf models.Workflow
+	if err := tx.Where("code = ?", eoWorkflowCode(eoAssignmentTypeKey)).Limit(1).Find(&wf).Error; err != nil {
+		return fmt.Errorf("read workflow of %q: %w", eoAssignmentTypeKey, err)
+	}
+	if wf.ID == uuid.Nil {
+		return fmt.Errorf("record type %q has no workflow", eoAssignmentTypeKey)
+	}
+	received, err := eoSeedPilotState(tx, wf.ID, eoStateSpec{code: "received", name: "Received", stateType: eoStateNormal,
+		why: "2.3: the body named its point of contact and accepted responsibility."}, 1, nil)
+	if err != nil {
+		return err
+	}
+	if err := tx.Model(&models.WorkflowState{}).Where("id = ?", received).Updates(map[string]any{
+		"name_ar":               "تم الاستلام",
+		"description":           "2.3: the body named its point of contact and accepted responsibility.",
+		"description_ar":        "2.3: سمّت الجهة منسقها وقبلت المسؤولية.",
+		"eo_client_unconfirmed": false,
+	}).Error; err != nil {
+		return fmt.Errorf("name state %q: %w", "received", err)
+	}
+	var states []models.WorkflowState
+	if err := tx.Where("workflow_id = ?", wf.ID).Order("sort_order").Find(&states).Error; err != nil {
+		return fmt.Errorf("read states of %q: %w", eoAssignmentTypeKey, err)
+	}
+	order := []string{"assigned", "received", "active", "obstacles", "completed", "verified"}
+	ids := map[string]uuid.UUID{}
+	for _, st := range states {
+		ids[st.Code] = st.ID
+	}
+	for i, code := range order {
+		if id, ok := ids[code]; ok {
+			if err := tx.Model(&models.WorkflowState{}).Where("id = ?", id).Updates(map[string]any{
+				"sort_order": i + 1, "position_x": 100 + i*220,
+			}).Error; err != nil {
+				return fmt.Errorf("order state %q: %w", code, err)
+			}
+		}
+	}
+	assigned, ok := ids["assigned"]
+	if !ok {
+		return fmt.Errorf("workflow of %q has no %q state", eoAssignmentTypeKey, "assigned")
+	}
+
+	if err := eoSeedPilotTransition(tx, wf.ID, eoTransitionSpec{code: "confirm_receipt", name: "Confirm receipt",
+		from: "assigned", to: "received", why: "2.3: receipt is per body and comes before the plan."},
+		assigned, received, 0, nil); err != nil {
+		return err
+	}
+	if err := tx.Model(&models.WorkflowTransition{}).Where("workflow_id = ? AND code = ?", wf.ID, "confirm_receipt").
+		Updates(map[string]any{"name_ar": "تأكيد الاستلام", "eo_client_unconfirmed": false,
+			"description": "2.3: receipt is per body and comes before the plan.", "description_ar": "2.3: الاستلام لكل جهة ويسبق الخطة."}).Error; err != nil {
+		return fmt.Errorf("name transition %q: %w", "confirm_receipt", err)
+	}
+	if err := tx.Model(&models.WorkflowTransition{}).Where("workflow_id = ? AND code = ? AND from_state_id = ?", wf.ID, "activate", assigned).
+		Updates(map[string]any{"from_state_id": received, "name": "Start work", "name_ar": "بدء العمل",
+			"description":    "4.1 and rule D: work starts once the plan is approved, or at once when none is needed.",
+			"description_ar": "4.1: يبدأ العمل بعد اعتماد الخطة، أو فوراً إن لم تلزم خطة."}).Error; err != nil {
+		return fmt.Errorf("move %q after receipt: %w", "activate", err)
+	}
+
+	asg, err := eoDDTypeByKey(tx, eoAssignmentTypeKey)
+	if err != nil {
+		return err
+	}
+	receivedIDs, err := eoDDStateIDs(tx, eoAssignmentTypeKey, "received")
+	if err != nil {
+		return err
+	}
+	keys := []string{"assignment_owner", "receipt_date"}
+	if err := tx.Model(&models.EOFieldDef{}).Where("record_type_id = ? AND key IN ?", asg.ID, keys).
+		Updates(map[string]any{"required_mode": models.EORequiredAtState, "required_at_state_ids": receivedIDs}).Error; err != nil {
+		return fmt.Errorf("require receipt fields at %q: %w", "received", err)
+	}
+	var activate []uuid.UUID
+	if err := tx.Model(&models.WorkflowTransition{}).Where("workflow_id = ? AND code = ?", wf.ID, "activate").
+		Pluck("id", &activate).Error; err != nil {
+		return fmt.Errorf("read transition %q: %w", "activate", err)
+	}
+	if len(activate) > 0 {
+		if err := tx.Where("transition_id IN ? AND field_name IN ?", activate, keys).
+			Delete(&models.TransitionFieldChange{}).Error; err != nil {
+			return fmt.Errorf("move receipt fields off %q: %w", "activate", err)
+		}
+	}
+	return eoDDDeclareFieldChanges(tx, eoAssignmentTypeKey, "confirm_receipt", keys...)
+}
+
+const (
+	eoDDDirectiveCompletion = `{"key":"completion_rollup","config":{"work_type_key":"` + eoAssignmentTypeKey + `","task_type_key":"` + eoTaskTypeKey + `",` +
+		`"plan_type_key":"` + eoExecutionPlanTypeKey + `","actual_key":"completion_rate","weight_key":"time_standard_days","plan_key":"parent_plan",` +
+		`"rollup_key":"completion_rate","plan_progress_key":"progress_percent","completion_date_key":"actual_completion_date",` +
+		`"plan_required_key":"plan_required","plan_required_values":["plan"]}}`
+	eoDDDirectivePrimary = `{"key":"primary_assignment","config":{"assignment_type_key":"` + eoAssignmentTypeKey + `","link_type_key":"` + eoAssignmentLinkKey + `",` +
+		`"body_key":"owning_body_id","assigned_body_key":"assigned_body","role_key":"role","primary_value":"primary","start_key":"start_date"}}`
+	eoDDTaskPlanDefaults = `[{"key":"task_plan","config":{"task_type_key":"` + eoTaskTypeKey + `","assignment_type_key":"` + eoAssignmentTypeKey + `",` +
+		`"decision_type_key":"` + eoDirectiveTypeKey + `","plan_type_key":"` + eoExecutionPlanTypeKey + `","plan_key":"parent_plan",` +
+		`"plan_required_key":"plan_required","plan_required_values":["plan"],"rejected_states":["rejected"],` +
+		`"sequence_key":"sequence","zero_keys":["planned_percent","completion_rate"]}}]`
+	eoDDObstacleStamp = `[{"key":"stamp_on_create","config":{"date_keys":["raised_on"]}}]`
+)
+
+func eoDDRegister(tx *gorm.DB) error {
+	dirCaps := eoDDAppendCapability(eoDDAppendCapability(eoDDDirective.capabilities, eoDDDirectiveRollup), eoDDDirectiveManager)
+	dirCaps = eoDDAppendCapability(eoDDAppendCapability(dirCaps, eoDDDirectiveCompletion), eoDDDirectivePrimary)
+	if err := eoDDSetCapabilities(tx, eoDirectiveTypeKey, dirCaps); err != nil {
+		return err
+	}
+	if err := eoDDSetCapabilities(tx, eoTaskTypeKey, eoDDTaskPlanDefaults); err != nil {
+		return err
+	}
+	if err := eoDDSetCapabilities(tx, eoObstacleTypeKey, eoDDObstacleStamp); err != nil {
+		return err
+	}
+
+	for _, key := range []string{eoDirectiveTypeKey, eoAssignmentTypeKey} {
+		t, err := eoDDTypeByKey(tx, key)
+		if err != nil {
+			return err
+		}
+		if err := tx.Model(&models.EOFieldDef{}).Where("record_type_id = ? AND key = ?", t.ID, "completion_rate").
+			Updates(map[string]any{"provenance": models.EOProvenanceAuto, "formula": "", "recompute_on": datatypes.JSON(`[]`),
+				"help_text": "Weighted by each task's time standard where set; never typed.", "help_text_ar": "مرجّحة بالمعيار الزمني لكل مهمة إن وُجد؛ لا تُدخل يدوياً."}).Error; err != nil {
+			return fmt.Errorf("roll %s.completion_rate up by weight: %w", key, err)
+		}
+	}
+
+	_, baseFields, err := eoPilotBase(tx)
+	if err != nil {
+		return err
+	}
+	plan, err := eoDDTypeByKey(tx, eoExecutionPlanTypeKey)
+	if err != nil {
+		return err
+	}
+	if err := eoDDApplyFields(tx, plan.ID, []eoDDField{{key: "progress_percent", label: "Progress Level / Percentage", labelAr: "مستوى التقدم / النسبة",
+		kind: models.EOKindPercent, provenance: models.EOProvenanceAuto, required: models.EORequiredNever,
+		help: "Rolled up from the plan's tasks; never typed.", helpAr: "محسوبة من مهام الخطة؛ لا تُدخل يدوياً."}}, nil, baseFields); err != nil {
+		return fmt.Errorf("record type %q: %w", eoExecutionPlanTypeKey, err)
+	}
+	if err := tx.Model(&models.EOFieldDef{}).Where("record_type_id = ? AND key = ?", plan.ID, "progress_percent").
+		Update("sort_order", 140).Error; err != nil {
+		return fmt.Errorf("order field %q: %w", "progress_percent", err)
+	}
+
+	obs, err := eoDDTypeByKey(tx, eoObstacleTypeKey)
+	if err != nil {
+		return err
+	}
+	closed, err := eoDDStateIDs(tx, eoObstacleTypeKey, "closed")
+	if err != nil {
+		return err
+	}
+	if err := eoDDApplyFields(tx, obs.ID, []eoDDField{
+		{key: "raised_on", label: "Raised on", labelAr: "تاريخ الرفع",
+			kind: models.EOKindDate, provenance: models.EOProvenanceAuto, required: models.EORequiredNever,
+			help: "Written when the obstacle is recorded.", helpAr: "يُسجل عند تسجيل المعوق."},
+		{key: "resolved_on", label: "Resolved on", labelAr: "تاريخ الحل",
+			kind: models.EOKindDate, provenance: models.EOProvenanceUser, required: models.EORequiredNever,
+			help: "Written when the obstacle closes.", helpAr: "يُسجل عند إغلاق المعوق."},
+	}, nil, baseFields); err != nil {
+		return fmt.Errorf("record type %q: %w", eoObstacleTypeKey, err)
+	}
+	for i, key := range []string{"raised_on", "resolved_on"} {
+		updates := map[string]any{"sort_order": 300 + i}
+		if key == "resolved_on" {
+			updates["required_mode"] = models.EORequiredAtState
+			updates["required_at_state_ids"] = closed
+		}
+		if err := tx.Model(&models.EOFieldDef{}).Where("record_type_id = ? AND key = ?", obs.ID, key).Updates(updates).Error; err != nil {
+			return fmt.Errorf("configure field %q: %w", key, err)
+		}
+	}
+	if err := eoDDDeclareFieldChanges(tx, eoObstacleTypeKey, "close", "resolved_on"); err != nil {
+		return err
+	}
+	if err := tx.Model(&models.EORecordType{}).Where("id = ?", obs.ID).Updates(map[string]any{
+		"reference_mode": models.EOReferenceModeParent, "reference_prefix": "", "reference_pattern": "EO-DIR-YYYY-NNN-O#",
+	}).Error; err != nil {
+		return fmt.Errorf("number obstacles from their decision: %w", err)
+	}
+	return nil
+}
+
+var eoDDClosureFieldKeys = []string{"implementation_outcome", "actual_completion_date", "final_deliverables"}
+
+func eoDDClosureFields(tx *gorm.DB) error {
+	dir, err := eoDDTypeByKey(tx, eoDirectiveTypeKey)
+	if err != nil {
+		return err
+	}
+	closed, err := eoDDStateIDs(tx, eoDirectiveTypeKey, "closed")
+	if err != nil {
+		return err
+	}
+	res := tx.Model(&models.EOFieldDef{}).
+		Where("record_type_id = ? AND key IN ? AND deleted_at IS NULL", dir.ID, eoDDClosureFieldKeys).
+		Updates(map[string]any{"required_mode": models.EORequiredAtState, "required_at_state_ids": closed})
+	if res.Error != nil {
+		return fmt.Errorf("ask the closure outcome at closed: %w", res.Error)
+	}
+	if res.RowsAffected != int64(len(eoDDClosureFieldKeys)) {
+		return fmt.Errorf("record type %q has %d of the closure fields %v", eoDirectiveTypeKey, res.RowsAffected, eoDDClosureFieldKeys)
+	}
+	return eoDDDeclareFieldChanges(tx, eoDirectiveTypeKey, "close", eoDDClosureFieldKeys...)
+}
+
+const eoDDCompletionEvidenceKey = "completion_evidence"
+
+func eoDDClosureEvidence(tx *gorm.DB) error {
+	dir, err := eoDDTypeByKey(tx, eoDirectiveTypeKey)
+	if err != nil {
+		return err
+	}
+	closed, err := eoDDStateIDs(tx, eoDirectiveTypeKey, "closed")
+	if err != nil {
+		return err
+	}
+	res := tx.Model(&models.EOFieldDef{}).
+		Where("record_type_id = ? AND key = ? AND deleted_at IS NULL", dir.ID, eoDDCompletionEvidenceKey).
+		Updates(map[string]any{"required_mode": models.EORequiredAtState, "required_at_state_ids": closed})
+	if res.Error != nil {
+		return fmt.Errorf("require %q at closed: %w", eoDDCompletionEvidenceKey, res.Error)
+	}
+	if res.RowsAffected != 1 {
+		return fmt.Errorf("record type %q has %d %q fields", eoDirectiveTypeKey, res.RowsAffected, eoDDCompletionEvidenceKey)
+	}
+	return eoDDDeclareFieldChanges(tx, eoDirectiveTypeKey, "close", eoDDCompletionEvidenceKey)
+}
+
+const (
+	eoDDAssignmentManagerDefault = `{"pairs":[{"body_key":"assigned_body","manager_key":"supporting_user","default_only":true}]}`
+	eoDDAssignmentBodiesDue      = `{"assignment_type_key":"` + eoAssignmentTypeKey + `","decision_type_key":"` + eoDirectiveTypeKey + `",` +
+		`"body_key":"assigned_body","role_key":"role","primary_value":"primary","owner_key":"owning_body_id","due_key":"due_date"}`
+	eoDDDirectivePrimaryGate = `{"assignment_type_key":"` + eoAssignmentTypeKey + `","link_type_key":"` + eoAssignmentLinkKey + `",` +
+		`"body_key":"owning_body_id","assigned_body_key":"assigned_body","role_key":"role","primary_value":"primary","start_key":"start_date",` +
+		`"required_for":["activate","send_for_plan"]}`
+)
+
+func eoDDAssignmentBodies(tx *gorm.DB) error {
+	if err := eoDDReplaceCapabilityConfig(tx, eoAssignmentTypeKey, "body_manager", eoDDAssignmentManagerDefault); err != nil {
+		return err
+	}
+	if err := eoDDReplaceCapabilityConfig(tx, eoAssignmentTypeKey, "assignment_bodies", eoDDAssignmentBodiesDue); err != nil {
+		return err
+	}
+	if err := eoDDReplaceCapabilityConfig(tx, eoDirectiveTypeKey, "primary_assignment", eoDDDirectivePrimaryGate); err != nil {
+		return err
+	}
+	asg, err := eoDDTypeByKey(tx, eoAssignmentTypeKey)
+	if err != nil {
+		return err
+	}
+	res := tx.Model(&models.EOFieldDef{}).Where("record_type_id = ? AND key = ? AND deleted_at IS NULL", asg.ID, "supporting_user").
+		Updates(map[string]any{"provenance": models.EOProvenanceUser,
+			"help_text":    "Defaults to the head of the assigned department. The Executive Office can change it.",
+			"help_text_ar": "يساوي رئيس الجهة المكلفة افتراضياً، ويمكن للمكتب التنفيذي تغييره."})
+	if res.Error != nil {
+		return fmt.Errorf("make %q editable: %w", "supporting_user", res.Error)
+	}
+	if res.RowsAffected != 1 {
+		return fmt.Errorf("record type %q has %d %q fields", eoAssignmentTypeKey, res.RowsAffected, "supporting_user")
+	}
+	return nil
+}
+
+const eoDDPlanRouteByKind = `{"plan_type_key":"` + eoExecutionPlanTypeKey + `",` +
+	`"approved_states":["approved"],"plan_required_key":"plan_required","plan_required_values":["plan"],` +
+	`"plan_transitions":["send_for_plan"],"direct_transitions":["activate"],` +
+	`"approve_transitions":["approve_plan","start_execution"],"kind_key":"record_kind","plan_kinds":["decision"]}`
+
+func eoDDPlanForDecisions(tx *gorm.DB) error {
+	if err := eoDDReplaceCapabilityConfig(tx, eoDirectiveTypeKey, "plan_route", eoDDPlanRouteByKind); err != nil {
+		return err
+	}
+	dir, err := eoDDTypeByKey(tx, eoDirectiveTypeKey)
+	if err != nil {
+		return err
+	}
+	if err := tx.Model(&models.EOFieldDef{}).Where("record_type_id = ? AND key = ? AND deleted_at IS NULL", dir.ID, "plan_required").
+		Updates(map[string]any{"help_text": "Decisions only. Decides whether the planning stages apply.",
+			"help_text_ar": "للقرارات فقط. يحدد ما إذا كانت مراحل التخطيط تنطبق."}).Error; err != nil {
+		return fmt.Errorf("describe %q: %w", "plan_required", err)
+	}
+	return nil
+}
+
+func eoDDPreviousLink(tx *gorm.DB) error {
+	dir, err := eoDDTypeByKey(tx, eoDirectiveTypeKey)
+	if err != nil {
+		return err
+	}
+	var n int64
+	if err := tx.Model(&models.EOLinkType{}).Where("key = ?", eoPreviousLinkKey).Count(&n).Error; err != nil {
+		return fmt.Errorf("check link type %q: %w", eoPreviousLinkKey, err)
+	}
+	if n == 0 {
+		lt, err := eoLinkTypeRow(eoLinkTypeSpec{
+			key: eoPreviousLinkKey, label: "Previous decision or directive",
+			childTypeKey: eoDirectiveTypeKey, parentTypeKeys: []string{eoDirectiveTypeKey},
+			cardinality: models.EOCardinalityOne,
+		}, map[string]uuid.UUID{eoDirectiveTypeKey: dir.ID})
+		if err != nil {
+			return err
+		}
+		lt.LabelAr = "القرار أو التوجيه السابق"
+		if err := tx.Create(&lt).Error; err != nil {
+			return fmt.Errorf("create link type %q: %w", eoPreviousLinkKey, err)
+		}
+	}
+	config := `{"target_type_key":"` + eoDirectiveTypeKey + `","link_type_key":"` + eoPreviousLinkKey + `"}`
+	if err := tx.Model(&models.EOFieldDef{}).Where("record_type_id = ? AND key = ? AND deleted_at IS NULL", dir.ID, "previous_record").
+		Updates(map[string]any{"config": datatypes.JSON(config),
+			"help_text":    "Optional. The earlier decision or directive this one follows. Fixed once saved.",
+			"help_text_ar": "اختياري. القرار أو التوجيه السابق الذي يتبعه هذا السجل. لا يمكن تغييره بعد الحفظ."}).Error; err != nil {
+		return fmt.Errorf("link %q: %w", "previous_record", err)
+	}
+	return nil
+}
+
+func eoDDAssignmentAssignee(tx *gorm.DB) error {
+	asg, err := eoDDTypeByKey(tx, eoAssignmentTypeKey)
+	if err != nil {
+		return err
+	}
+	pattern := "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+	if err := tx.Exec(`UPDATE eo_records SET assigned_user_id = CASE
+			WHEN "values"->>'assignment_owner' ~ ? THEN ("values"->>'assignment_owner')::uuid
+			ELSE ("values"->>'supporting_user')::uuid END
+		WHERE record_type_id = ? AND assigned_user_id IS NULL
+			AND ("values"->>'assignment_owner' ~ ? OR "values"->>'supporting_user' ~ ?)`,
+		pattern, asg.ID, pattern, pattern).Error; err != nil {
+		return fmt.Errorf("fill the assigned user of %q records: %w", eoAssignmentTypeKey, err)
+	}
+	return nil
+}
+
+func eoDDAdminView(tx *gorm.DB) error {
+	var role models.Role
+	if err := tx.Where("code = ?", eoAdminRoleCode).Limit(1).Find(&role).Error; err != nil {
+		return fmt.Errorf("read role %q: %w", eoAdminRoleCode, err)
+	}
+	if role.ID == uuid.Nil {
+		log.Printf("EO DIR/DRF seed: role %q not found; its view grants were skipped", eoAdminRoleCode)
+		return nil
+	}
+	var perms []models.Permission
+	if err := tx.Where("code LIKE ? OR code IN ?", "eo:%:view",
+		[]string{"eo:records:view_all_bodies", "eo:records:view_all_classifications"}).Find(&perms).Error; err != nil {
+		return fmt.Errorf("read view permissions for %q: %w", eoAdminRoleCode, err)
+	}
+	if len(perms) == 0 {
+		return nil
+	}
+	if err := tx.Model(&role).Association("Permissions").Append(perms); err != nil {
+		return fmt.Errorf("grant view permissions to %q: %w", eoAdminRoleCode, err)
+	}
+	return nil
+}
+
+func eoDDReceiptForm(tx *gorm.DB) error {
+	if err := eoDDDeclareFieldChanges(tx, eoAssignmentTypeKey, "confirm_receipt", "receipt_notes"); err != nil {
+		return err
+	}
+	var wf models.Workflow
+	if err := tx.Where("code = ?", eoWorkflowCode(eoAssignmentTypeKey)).Limit(1).Find(&wf).Error; err != nil {
+		return fmt.Errorf("read workflow of %q: %w", eoAssignmentTypeKey, err)
+	}
+	if wf.ID == uuid.Nil {
+		return fmt.Errorf("record type %q has no workflow", eoAssignmentTypeKey)
+	}
+	var ids []uuid.UUID
+	if err := tx.Model(&models.WorkflowTransition{}).Where("workflow_id = ? AND code = ?", wf.ID, "confirm_receipt").
+		Pluck("id", &ids).Error; err != nil {
+		return fmt.Errorf("read transition %q: %w", "confirm_receipt", err)
+	}
+	if len(ids) == 0 {
+		return fmt.Errorf("workflow of %q has no transition %q", eoAssignmentTypeKey, "confirm_receipt")
+	}
+	order := map[string]int{"assignment_owner": 1, "receipt_notes": 2, "receipt_date": 3}
+	for key, pos := range order {
+		if err := tx.Model(&models.TransitionFieldChange{}).Where("transition_id IN ? AND field_name = ?", ids, key).
+			Updates(map[string]any{"is_required": key == "assignment_owner", "sort_order": pos}).Error; err != nil {
+			return fmt.Errorf("set field change %q on %q: %w", key, "confirm_receipt", err)
+		}
+	}
+	asg, err := eoDDTypeByKey(tx, eoAssignmentTypeKey)
+	if err != nil {
+		return err
+	}
+	if err := tx.Model(&models.EOFieldDef{}).Where("record_type_id = ? AND key = ?", asg.ID, "receipt_date").
+		Updates(map[string]any{"help_text": "Set to today when receipt is confirmed.", "help_text_ar": "يُسجل تاريخ اليوم عند تأكيد الاستلام."}).Error; err != nil {
+		return fmt.Errorf("describe %q: %w", "receipt_date", err)
+	}
+	return nil
+}
+
+var eoDDCorrectiveActionField = eoDDField{key: "corrective_action", label: "Corrective Action", labelAr: "الإجراء التصحيحي",
+	kind: models.EOKindLongText, provenance: models.EOProvenanceUser, required: models.EORequiredNever,
+	help:   "Asked once the item is past its due date: what will be done to finish it.",
+	helpAr: "يطلب بعد تجاوز تاريخ الاستحقاق: ما الذي سيتم لإنجاز العمل."}
+
+var eoDDReasonedChanges = []struct {
+	typeKey, config string
+}{
+	{eoDirectiveTypeKey, `{"reason_key":"change_reason","date_keys":["due_date"],"owner_keys":["assigned_user_id","owning_body_id"],"scope_keys":["description"]}`},
+	{eoAssignmentTypeKey, `{"reason_key":"change_reason","date_keys":["start_date","due_date"],"owner_keys":["assignment_owner","assigned_body"],"scope_keys":["scope"]}`},
+	{eoTaskTypeKey, `{"reason_key":"change_reason","date_keys":["due_date"],"owner_keys":["owner","responsible_party"],"scope_keys":["task_text"]}`},
+	{eoExecutionPlanTypeKey, `{"reason_key":"change_reason","date_keys":["plan_start","plan_submission_date"],"owner_keys":["plan_owner"],"scope_keys":["plan_summary","key_deliverables","targets"]}`},
+}
+
+var eoDDLateReasons = []struct {
+	typeKey, config string
+	transitions     []string
+}{
+	{eoDirectiveTypeKey, `{"reason_key":"delay_reason","action_key":"corrective_action","transitions":["request_closure","rework"]}`,
+		[]string{"request_closure", "rework"}},
+	{eoAssignmentTypeKey, `{"reason_key":"delay_reason","action_key":"corrective_action","transitions":["confirm_receipt","activate","complete"]}`,
+		[]string{"confirm_receipt", "activate", "complete"}},
+}
+
+func eoDDReasons(tx *gorm.DB) error {
+	_, baseFields, err := eoPilotBase(tx)
+	if err != nil {
+		return err
+	}
+	for i, l := range eoDDLateReasons {
+		t, err := eoDDTypeByKey(tx, l.typeKey)
+		if err != nil {
+			return err
+		}
+		if err := eoDDApplyFields(tx, t.ID, []eoDDField{eoDDCorrectiveActionField}, nil, baseFields); err != nil {
+			return fmt.Errorf("record type %q: %w", l.typeKey, err)
+		}
+		if err := tx.Model(&models.EOFieldDef{}).Where("record_type_id = ? AND key = ?", t.ID, "corrective_action").
+			Update("sort_order", 290+i).Error; err != nil {
+			return fmt.Errorf("place corrective_action on %q: %w", l.typeKey, err)
+		}
+		if _, _, err := eoAddCapability(tx, l.typeKey, "late_reason", l.config); err != nil {
+			return err
+		}
+		for _, code := range l.transitions {
+			if err := eoDDDeclareFieldChanges(tx, l.typeKey, code, "delay_reason", "corrective_action"); err != nil {
+				return err
+			}
+		}
+	}
+	for _, r := range eoDDReasonedChanges {
+		if _, _, err := eoAddCapability(tx, r.typeKey, "reasoned_changes", r.config); err != nil {
+			return err
+		}
+	}
+	var wf models.Workflow
+	if err := tx.Where("code = ?", eoWorkflowCode(eoTaskTypeKey)).Limit(1).Find(&wf).Error; err != nil {
+		return fmt.Errorf("read workflow of %q: %w", eoTaskTypeKey, err)
+	}
+	if wf.ID == uuid.Nil {
+		return fmt.Errorf("record type %q has no workflow", eoTaskTypeKey)
+	}
+	var starts []models.WorkflowTransition
+	if err := tx.Where("workflow_id = ? AND code = ?", wf.ID, "start").Find(&starts).Error; err != nil {
+		return fmt.Errorf("read the start transition of %q: %w", eoTaskTypeKey, err)
+	}
+	if len(starts) == 0 {
+		return fmt.Errorf("workflow of %q has no start transition", eoTaskTypeKey)
+	}
+	for i := range starts {
+		if err := tx.Model(&starts[i]).Association("AllowedRoles").Clear(); err != nil {
+			return fmt.Errorf("open the start of %q to its owner: %w", eoTaskTypeKey, err)
+		}
+	}
+	return nil
+}
+
+const eoNonCoopTransition = "report_non_cooperation"
+
+var eoDDNonCoopFields = []eoDDField{
+	{key: "noncoop_request", label: "Unanswered support request", labelAr: "طلب الدعم الذي لم يُستجب له",
+		kind: models.EOKindLink, provenance: models.EOProvenanceUser, required: models.EORequiredNever,
+		config: `{"target_type_key":"` + eoSupportRequestTypeKey + `"}`,
+		help:   "The written support request the assistant did not answer. Chosen when reporting non-cooperation.",
+		helpAr: "طلب الدعم المكتوب الذي لم يستجب له المساعد. يُختار عند الإبلاغ عن عدم التعاون."},
+	{key: "noncoop_contact", label: "Recorded contact", labelAr: "التواصل المسجل",
+		kind: models.EOKindLongText, provenance: models.EOProvenanceAuto, required: models.EORequiredNever,
+		help:   "The last contact with the assistant recorded in this task for that request. Filled in by the system.",
+		helpAr: "آخر تواصل مع المساعد مسجل في هذه المهمة لذلك الطلب. يملؤه النظام."},
+}
+
+const eoNonCoopConfig = `{"transitions":["` + eoNonCoopTransition + `"],"request_key":"noncoop_request","contact_key":"noncoop_contact",` +
+	`"request_type_key":"` + eoSupportRequestTypeKey + `","approved_states":["sent","closed"],"owner_key":"owner"}`
+
+func eoDDNonCooperation(tx *gorm.DB) error {
+	_, baseFields, err := eoPilotBase(tx)
+	if err != nil {
+		return err
+	}
+	task, err := eoDDTypeByKey(tx, eoTaskTypeKey)
+	if err != nil {
+		return err
+	}
+	if err := eoDDApplyFields(tx, task.ID, eoDDNonCoopFields, nil, baseFields); err != nil {
+		return fmt.Errorf("record type %q: %w", eoTaskTypeKey, err)
+	}
+	var wf models.Workflow
+	if err := tx.Where("code = ?", eoWorkflowCode(eoTaskTypeKey)).Limit(1).Find(&wf).Error; err != nil {
+		return fmt.Errorf("read workflow of %q: %w", eoTaskTypeKey, err)
+	}
+	if wf.ID == uuid.Nil {
+		return fmt.Errorf("record type %q has no workflow", eoTaskTypeKey)
+	}
+	spec := eoTransitionSpec{code: eoNonCoopTransition, name: "Report non-cooperation", requireComment: true,
+		why: "AC-19: the task owner reports, inside the task, an assistant who did not give the support asked for in writing, with the documents that show it."}
+	for i, code := range []string{"open", "in_progress"} {
+		var st models.WorkflowState
+		if err := tx.Where("workflow_id = ? AND code = ?", wf.ID, code).Limit(1).Find(&st).Error; err != nil {
+			return fmt.Errorf("read state %q of %q: %w", code, eoTaskTypeKey, err)
+		}
+		if st.ID == uuid.Nil {
+			return fmt.Errorf("workflow of %q has no state %q", eoTaskTypeKey, code)
+		}
+		if err := eoSeedPilotTransition(tx, wf.ID, spec, st.ID, st.ID, 20+i, nil); err != nil {
+			return err
+		}
+	}
+	var transitions []models.WorkflowTransition
+	if err := tx.Where("workflow_id = ? AND code = ?", wf.ID, eoNonCoopTransition).Find(&transitions).Error; err != nil {
+		return fmt.Errorf("read transition %q: %w", eoNonCoopTransition, err)
+	}
+	mandatory, multiple := true, true
+	for _, tr := range transitions {
+		if err := tx.Model(&models.WorkflowTransition{}).Where("id = ?", tr.ID).
+			Update("name_ar", "الإبلاغ عن عدم التعاون").Error; err != nil {
+			return fmt.Errorf("name transition %q: %w", eoNonCoopTransition, err)
+		}
+		var n int64
+		if err := tx.Model(&models.TransitionRequirement{}).
+			Where("transition_id = ? AND requirement_type = ?", tr.ID, "attachment").Count(&n).Error; err != nil {
+			return fmt.Errorf("check the attachment requirement of %q: %w", eoNonCoopTransition, err)
+		}
+		if n == 0 {
+			if err := tx.Create(&models.TransitionRequirement{
+				ID: uuid.New(), TransitionID: tr.ID, RequirementType: "attachment",
+				IsMandatory: &mandatory, IsMultiple: &multiple,
+				ErrorMessage: "Attach the documents that show the support was asked for and not given.",
+			}).Error; err != nil {
+				return fmt.Errorf("create the attachment requirement of %q: %w", eoNonCoopTransition, err)
+			}
+		}
+	}
+	if err := eoDDDeclareFieldChanges(tx, eoTaskTypeKey, eoNonCoopTransition, "noncoop_request"); err != nil {
+		return err
+	}
+	if err := tx.Model(&models.TransitionFieldChange{}).
+		Where("field_name = ? AND transition_id IN (SELECT id FROM workflow_transitions WHERE workflow_id = ? AND code = ?)", "noncoop_request", wf.ID, eoNonCoopTransition).
+		Update("is_required", true).Error; err != nil {
+		return fmt.Errorf("require %q on %q: %w", "noncoop_request", eoNonCoopTransition, err)
+	}
+	if _, _, err := eoAddCapability(tx, eoTaskTypeKey, "non_cooperation", eoNonCoopConfig); err != nil {
+		return err
+	}
+	return nil
+}
+
+const eoNonCoopOutcomeOptions = `{"options":[` +
+	`{"value":"resolved","label":"Resolved","label_ar":"تم الحل"},` +
+	`{"value":"not_resolved","label":"Not resolved","label_ar":"لم يتم الحل"}]}`
+
+const eoNonCoopStatusOptions = `{"options":[` +
+	`{"value":"reported","label":"Reported","label_ar":"تم الإبلاغ"},` +
+	`{"value":"summoned","label":"Parties summoned","label_ar":"تم استدعاء الطرفين"},` +
+	`{"value":"resolved","label":"Resolved","label_ar":"تم الحل"},` +
+	`{"value":"not_resolved","label":"Not resolved","label_ar":"لم يتم الحل"},` +
+	`{"value":"escalated","label":"Escalated","label_ar":"تم التصعيد"}]}`
+
+var eoDDMeetingFields = []eoDDField{
+	{key: "noncoop_status", label: "Non-cooperation status", labelAr: "حالة بلاغ عدم التعاون",
+		kind: models.EOKindDropdown, provenance: models.EOProvenanceAuto, required: models.EORequiredNever, config: eoNonCoopStatusOptions,
+		help: "Where the non-cooperation report stands. Filled in by the system.", helpAr: "مرحلة بلاغ عدم التعاون. يملؤه النظام."},
+	{key: "meeting_date", label: "Meeting date", labelAr: "تاريخ الاجتماع",
+		kind: models.EOKindDate, provenance: models.EOProvenanceUser, required: models.EORequiredNever,
+		help: "The date of the Executive Office's meeting with both parties.", helpAr: "تاريخ اجتماع المكتب التنفيذي مع الطرفين."},
+	{key: "meeting_summoned", label: "Summoned", labelAr: "المستدعون",
+		kind: models.EOKindMultiUser, provenance: models.EOProvenanceUser, required: models.EORequiredNever,
+		help: "The people summoned to the meeting: at least the task owner and the assistant.", helpAr: "الأشخاص المستدعون إلى الاجتماع: مالك المهمة والمساعد على الأقل."},
+	{key: "meeting_attended", label: "Attended", labelAr: "الحاضرون",
+		kind: models.EOKindMultiUser, provenance: models.EOProvenanceUser, required: models.EORequiredNever,
+		help: "The summoned people who attended the meeting.", helpAr: "المستدعون الذين حضروا الاجتماع."},
+	{key: "meeting_outcome", label: "Meeting outcome", labelAr: "نتيجة الاجتماع",
+		kind: models.EOKindDropdown, provenance: models.EOProvenanceUser, required: models.EORequiredNever, config: eoNonCoopOutcomeOptions,
+		help: "Whether the meeting resolved the dispute.", helpAr: "هل حسم الاجتماع الخلاف."},
+}
+
+const eoNonCoopMeetingConfig = `{"status_key":"noncoop_status","request_key":"noncoop_request","assistant_key":"assistant","owner_key":"owner",` +
+	`"date_key":"meeting_date","summoned_key":"meeting_summoned","attended_key":"meeting_attended","outcome_key":"meeting_outcome",` +
+	`"report_transitions":["` + eoNonCoopTransition + `"],"summon_transitions":["summon_parties"],` +
+	`"outcome_transitions":["record_meeting_outcome"],"escalate_transitions":["escalate_non_cooperation"]}`
+
+var eoDDMeetingSteps = []struct {
+	spec     eoTransitionSpec
+	nameAr   string
+	required []string
+	optional []string
+}{
+	{eoTransitionSpec{code: "summon_parties", name: "Summon both parties",
+		why: "AC-20.1: on a non-cooperation report the Executive Office summons the task owner and the assistant to a meeting held outside the platform."},
+		"استدعاء الطرفين", []string{"meeting_date", "meeting_summoned"}, nil},
+	{eoTransitionSpec{code: "record_meeting_outcome", name: "Record meeting outcome", requireComment: true,
+		why: "AC-20.2, AC-20.4: the Executive Office records who attended and whether the dispute was resolved."},
+		"تسجيل نتيجة الاجتماع", []string{"meeting_attended", "meeting_outcome"}, []string{"meeting_date"}},
+	{eoTransitionSpec{code: "escalate_non_cooperation", name: "Escalate non-cooperation", requireComment: true,
+		why: "AC-20.3: when the meeting did not resolve the dispute, the escalation step opens."},
+		"تصعيد عدم التعاون", nil, nil},
+}
+
+func eoDDNonCoopMeeting(tx *gorm.DB) error {
+	_, baseFields, err := eoPilotBase(tx)
+	if err != nil {
+		return err
+	}
+	task, err := eoDDTypeByKey(tx, eoTaskTypeKey)
+	if err != nil {
+		return err
+	}
+	if err := eoDDApplyFields(tx, task.ID, eoDDMeetingFields, nil, baseFields); err != nil {
+		return fmt.Errorf("record type %q: %w", eoTaskTypeKey, err)
+	}
+	var wf models.Workflow
+	if err := tx.Where("code = ?", eoWorkflowCode(eoTaskTypeKey)).Limit(1).Find(&wf).Error; err != nil {
+		return fmt.Errorf("read workflow of %q: %w", eoTaskTypeKey, err)
+	}
+	if wf.ID == uuid.Nil {
+		return fmt.Errorf("record type %q has no workflow", eoTaskTypeKey)
+	}
+	roles, err := eoPilotTransitionRoles(tx)
+	if err != nil {
+		return err
+	}
+	for n, step := range eoDDMeetingSteps {
+		for i, code := range []string{"open", "in_progress"} {
+			var st models.WorkflowState
+			if err := tx.Where("workflow_id = ? AND code = ?", wf.ID, code).Limit(1).Find(&st).Error; err != nil {
+				return fmt.Errorf("read state %q of %q: %w", code, eoTaskTypeKey, err)
+			}
+			if st.ID == uuid.Nil {
+				return fmt.Errorf("workflow of %q has no state %q", eoTaskTypeKey, code)
+			}
+			if err := eoSeedPilotTransition(tx, wf.ID, step.spec, st.ID, st.ID, 30+2*n+i, roles); err != nil {
+				return err
+			}
+		}
+		if err := tx.Model(&models.WorkflowTransition{}).Where("workflow_id = ? AND code = ?", wf.ID, step.spec.code).
+			Update("name_ar", step.nameAr).Error; err != nil {
+			return fmt.Errorf("name transition %q: %w", step.spec.code, err)
+		}
+		keys := append(append([]string{}, step.required...), step.optional...)
+		if len(keys) > 0 {
+			if err := eoDDDeclareFieldChanges(tx, eoTaskTypeKey, step.spec.code, keys...); err != nil {
+				return err
+			}
+		}
+		if len(step.required) > 0 {
+			if err := tx.Model(&models.TransitionFieldChange{}).
+				Where("field_name IN ? AND transition_id IN (SELECT id FROM workflow_transitions WHERE workflow_id = ? AND code = ?)", step.required, wf.ID, step.spec.code).
+				Update("is_required", true).Error; err != nil {
+				return fmt.Errorf("require the fields of %q: %w", step.spec.code, err)
+			}
+		}
+	}
+	var summons []models.WorkflowTransition
+	if err := tx.Where("workflow_id = ? AND code = ?", wf.ID, "summon_parties").Find(&summons).Error; err != nil {
+		return fmt.Errorf("read transition %q: %w", "summon_parties", err)
+	}
+	cfg, _ := json.Marshal(map[string]any{
+		"recipients": []string{"field:meeting_summoned"},
+		"title":      "Executive Office meeting on {{reference}}",
+		"message":    "The Executive Office summons you to a meeting on {{meeting_date}} about the non-cooperation report on task {{reference}}.",
+	})
+	for _, tr := range summons {
+		var n int64
+		if err := tx.Model(&models.TransitionAction{}).Where("transition_id = ? AND action_type = ?", tr.ID, "notification").Count(&n).Error; err != nil {
+			return fmt.Errorf("check the summons notice on %q: %w", tr.Code, err)
+		}
+		if n > 0 {
+			continue
+		}
+		if err := tx.Create(&models.TransitionAction{
+			ID: uuid.New(), TransitionID: tr.ID, ActionType: "notification",
+			Name: "Summons notice", Description: "Tells everyone summoned the meeting date.",
+			Config: string(cfg), IsActive: true, ExecutionOrder: 10,
+		}).Error; err != nil {
+			return fmt.Errorf("create the summons notice on %q: %w", tr.Code, err)
+		}
+	}
+	if _, _, err := eoAddCapability(tx, eoTaskTypeKey, "noncoop_meeting", eoNonCoopMeetingConfig); err != nil {
+		return err
+	}
+	return nil
+}
+
+const eoNonCoopStatusOptionsHE = `{"options":[` +
+	`{"value":"reported","label":"Reported","label_ar":"تم الإبلاغ"},` +
+	`{"value":"summoned","label":"Parties summoned","label_ar":"تم استدعاء الطرفين"},` +
+	`{"value":"resolved","label":"Resolved","label_ar":"تم الحل"},` +
+	`{"value":"not_resolved","label":"Not resolved","label_ar":"لم يتم الحل"},` +
+	`{"value":"escalated","label":"Raised to H.E.","label_ar":"مرفوع إلى سعادة الأمين العام"},` +
+	`{"value":"he_directed","label":"H.E. direction recorded","label_ar":"تم تسجيل توجيه سعادة الأمين العام"}]}`
+
+var eoDDRaiseHEFields = []eoDDField{
+	{key: "he_statement", label: "Statement to H.E.", labelAr: "البيان المرفوع إلى سعادة الأمين العام",
+		kind: models.EOKindLongText, provenance: models.EOProvenanceUser, required: models.EORequiredNever,
+		help: "States that the task owner is not receiving the support needed.", helpAr: "يبين أن مالك المهمة لا يتلقى الدعم اللازم."},
+	{key: "eo_opinion", label: "Executive Office opinion", labelAr: "رأي المكتب التنفيذي",
+		kind: models.EOKindLongText, provenance: models.EOProvenanceUser, required: models.EORequiredNever,
+		help: "The Executive Office's opinion on the dispute.", helpAr: "رأي المكتب التنفيذي في الخلاف."},
+	{key: "he_direction", label: "H.E. direction", labelAr: "توجيه سعادة الأمين العام",
+		kind: models.EOKindLongText, provenance: models.EOProvenanceUser, required: models.EORequiredNever,
+		help: "H.E.'s direction, recorded by the Executive Office on his behalf.", helpAr: "توجيه سعادة الأمين العام، يسجله المكتب التنفيذي نيابة عنه."},
+	{key: "he_direction_date", label: "Direction date", labelAr: "تاريخ التوجيه",
+		kind: models.EOKindDate, provenance: models.EOProvenanceUser, required: models.EORequiredNever,
+		help: "The date H.E. gave the direction.", helpAr: "تاريخ صدور توجيه سعادة الأمين العام."},
+	{key: "he_direction_recorded_by", label: "Direction recorded by", labelAr: "سجّل التوجيه",
+		kind: models.EOKindUser, provenance: models.EOProvenanceAuto, required: models.EORequiredNever,
+		help: "The Executive Office member who recorded the direction. Filled in by the system.", helpAr: "عضو المكتب التنفيذي الذي سجّل التوجيه. يملؤه النظام."},
+	{key: "he_direction_recorded_at", label: "Direction recorded at", labelAr: "وقت تسجيل التوجيه",
+		kind: models.EOKindDateTime, provenance: models.EOProvenanceAuto, required: models.EORequiredNever,
+		help: "When the direction was recorded. Filled in by the system.", helpAr: "وقت تسجيل التوجيه. يملؤه النظام."},
+}
+
+const eoNonCoopMeetingConfigHE = `{"status_key":"noncoop_status","request_key":"noncoop_request","assistant_key":"assistant","owner_key":"owner",` +
+	`"date_key":"meeting_date","summoned_key":"meeting_summoned","attended_key":"meeting_attended","outcome_key":"meeting_outcome",` +
+	`"report_transitions":["` + eoNonCoopTransition + `"],"summon_transitions":["summon_parties"],` +
+	`"outcome_transitions":["record_meeting_outcome"],"escalate_transitions":["escalate_non_cooperation"],` +
+	`"statement_key":"he_statement","opinion_key":"eo_opinion","direction_key":"he_direction","direction_date_key":"he_direction_date",` +
+	`"recorder_key":"he_direction_recorded_by","recorded_at_key":"he_direction_recorded_at","direction_transitions":["record_he_direction"]}`
+
+func eoDDReplaceCapabilityConfig(tx *gorm.DB, typeKey, capKey, config string) error {
+	ty, err := eoDDTypeByKey(tx, typeKey)
+	if err != nil {
+		return err
+	}
+	var caps []map[string]json.RawMessage
+	if len(ty.Capabilities) > 0 {
+		if err := json.Unmarshal(ty.Capabilities, &caps); err != nil {
+			return fmt.Errorf("%s capabilities do not decode: %w", typeKey, err)
+		}
+	}
+	found := false
+	for _, c := range caps {
+		var key string
+		if err := json.Unmarshal(c["key"], &key); err == nil && key == capKey {
+			c["config"] = json.RawMessage(config)
+			found = true
+		}
+	}
+	if !found {
+		return fmt.Errorf("%s has no %s capability to update", typeKey, capKey)
+	}
+	blob, err := json.Marshal(caps)
+	if err != nil {
+		return fmt.Errorf("encode %s capabilities: %w", typeKey, err)
+	}
+	return tx.Model(&models.EORecordType{}).Where("id = ?", ty.ID).Update("capabilities", datatypes.JSON(blob)).Error
+}
+
+func eoDDNonCoopRaiseHE(tx *gorm.DB) error {
+	_, baseFields, err := eoPilotBase(tx)
+	if err != nil {
+		return err
+	}
+	task, err := eoDDTypeByKey(tx, eoTaskTypeKey)
+	if err != nil {
+		return err
+	}
+	if err := eoDDApplyFields(tx, task.ID, eoDDRaiseHEFields, nil, baseFields); err != nil {
+		return fmt.Errorf("record type %q: %w", eoTaskTypeKey, err)
+	}
+	if err := tx.Model(&models.EOFieldDef{}).Where("record_type_id = ? AND key = ?", task.ID, "noncoop_status").
+		Update("config", datatypes.JSON(eoNonCoopStatusOptionsHE)).Error; err != nil {
+		return fmt.Errorf("update the options of %q: %w", "noncoop_status", err)
+	}
+	var wf models.Workflow
+	if err := tx.Where("code = ?", eoWorkflowCode(eoTaskTypeKey)).Limit(1).Find(&wf).Error; err != nil {
+		return fmt.Errorf("read workflow of %q: %w", eoTaskTypeKey, err)
+	}
+	if wf.ID == uuid.Nil {
+		return fmt.Errorf("record type %q has no workflow", eoTaskTypeKey)
+	}
+	if err := tx.Model(&models.WorkflowTransition{}).Where("workflow_id = ? AND code = ?", wf.ID, "escalate_non_cooperation").
+		Updates(map[string]any{"name": "Raise to H.E.", "name_ar": "الرفع إلى سعادة الأمين العام",
+			"description":    "AC-21.1: the Executive Office raises an unresolved dispute to H.E. with a statement and its opinion. The task owner cannot.",
+			"description_ar": "AC-21.1: the Executive Office raises an unresolved dispute to H.E. with a statement and its opinion. The task owner cannot."}).Error; err != nil {
+		return fmt.Errorf("rename %q: %w", "escalate_non_cooperation", err)
+	}
+	roles, err := eoPilotTransitionRoles(tx)
+	if err != nil {
+		return err
+	}
+	spec := eoTransitionSpec{code: "record_he_direction", name: "Record H.E. direction",
+		why: "AC-21.2: the Executive Office records H.E.'s direction on his behalf, with its date and who recorded it."}
+	for i, code := range []string{"open", "in_progress"} {
+		var st models.WorkflowState
+		if err := tx.Where("workflow_id = ? AND code = ?", wf.ID, code).Limit(1).Find(&st).Error; err != nil {
+			return fmt.Errorf("read state %q of %q: %w", code, eoTaskTypeKey, err)
+		}
+		if st.ID == uuid.Nil {
+			return fmt.Errorf("workflow of %q has no state %q", eoTaskTypeKey, code)
+		}
+		if err := eoSeedPilotTransition(tx, wf.ID, spec, st.ID, st.ID, 40+i, roles); err != nil {
+			return err
+		}
+	}
+	if err := tx.Model(&models.WorkflowTransition{}).Where("workflow_id = ? AND code = ?", wf.ID, spec.code).
+		Update("name_ar", "تسجيل توجيه سعادة الأمين العام").Error; err != nil {
+		return fmt.Errorf("name transition %q: %w", spec.code, err)
+	}
+	for _, step := range []struct {
+		code string
+		keys []string
+	}{{"escalate_non_cooperation", []string{"he_statement", "eo_opinion"}}, {spec.code, []string{"he_direction", "he_direction_date"}}} {
+		if err := eoDDDeclareFieldChanges(tx, eoTaskTypeKey, step.code, step.keys...); err != nil {
+			return err
+		}
+		if err := tx.Model(&models.TransitionFieldChange{}).
+			Where("field_name IN ? AND transition_id IN (SELECT id FROM workflow_transitions WHERE workflow_id = ? AND code = ?)", step.keys, wf.ID, step.code).
+			Update("is_required", true).Error; err != nil {
+			return fmt.Errorf("require the fields of %q: %w", step.code, err)
+		}
+	}
+	return eoDDReplaceCapabilityConfig(tx, eoTaskTypeKey, "noncoop_meeting", eoNonCoopMeetingConfigHE)
+}

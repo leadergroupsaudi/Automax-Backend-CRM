@@ -11,6 +11,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/automax/backend/internal/apidocs"
 	"github.com/automax/backend/internal/config"
 	"github.com/automax/backend/internal/database"
 	"github.com/automax/backend/internal/handlers"
@@ -43,6 +44,27 @@ func main() {
 
 	log.Printf("GOAL_MANAGEMENT enabled: %v", cfg.GoalManagement.Enabled)
 	validation.InitValidatorRegistry()
+	// Explicit, not an init(): see services/eo_capability.go.
+	//
+	// This is where EVERY capability is registered, and it runs BEFORE
+	// database.Connect on purpose. The call SEALS the registry on the way
+	// out, so a later services.RegisterCapability — most plausibly in the EO
+	// wiring block far below, where eoRecordRepo and eoTypeRepo are in scope
+	// and a repository-backed capability is one constructor argument away —
+	// panics the boot instead of quietly succeeding. Being out of scope here
+	// is the convention; the seal is what enforces it.
+	//
+	// What it enforces: a capability must not hold a POOLED repository. Three
+	// of its four record hooks run inside a transaction that holds a FOR
+	// UPDATE row lock, and a pooled read taken there waits for a free
+	// connection forever on a capped pool — no timeout, no error, a hung
+	// request. Capabilities read other records through the
+	// services.EOCapabilityReader the engine hands each hook, bound per call
+	// to the handles that are safe where the hook runs.
+	//
+	// services.TestCapabilityRegistrationRunsBeforeTheDatabaseExists fails if
+	// this line is moved after the connect.
+	services.RegisterEOCapabilities()
 	db, err := database.Connect(&cfg.Database)
 	if err != nil {
 		log.Fatalf("Failed to connect to database: %v", err)
@@ -196,6 +218,7 @@ func main() {
 	escalationGroupService := services.NewEscalationGroupService(escalationGroupRepo, incidentRepo, userRepo, reportRepo, notificationService, cfg.Escalation)
 	escalationGroupService.SetFrontendURL(cfg.FrontendURL)
 	escalationGroupService.SetPolicyService(escalationPolicyService)
+	escalationGroupService.SetEORecords(repository.NewEORecordRepository(db), repository.NewEORecordTypeRepository(db), departmentRepo)
 	fcmService := services.NewFCMService(repository.NewDeviceTokenRepository(db), notificationLogRepo)
 	callerSentimentService := services.NewCallerSentimentService(callerSentimentRepo)
 	feedbackTemplateService := services.NewFeedbackTemplateService(feedbackTemplateRepo)
@@ -227,6 +250,24 @@ func main() {
 	} else {
 		kpiDocumentaClient = storage.NewStubDocumentaClient()
 		log.Println("KPI Documenta stub client (KPI_DOCUMENTA_ENABLED=false)")
+	}
+
+
+	var eoDocumentaClient storage.DocumentaClient
+	var eoFolderOption services.EORecordOption
+	if cfg.EODocumenta.Enabled {
+		if err := services.EOCheckDocumentaBaseURL(cfg.EODocumenta.BaseURL); err != nil {
+			log.Fatalf("EO_DOCUMENTA_ENABLED=true but %v: set the URL or disable EO Documenta", err)
+		}
+		eoDocumentaClient = storage.NewHTTPDocumentaClient(cfg.EODocumenta, nil)
+		// The workspace name is passed per call because NewHTTPDocumentaClient
+		// ignores cfg.WorkspaceName; it is the only route
+		// EO_DOCUMENTA_WORKSPACE_NAME has to Documenta, and even then the OAuth
+		// token's workspace_uuid claim takes precedence over it.
+		eoFolderOption = services.EOWithDocumentaFolders(eoDocumentaClient, cfg.EODocumenta.WorkspaceName)
+		log.Println("EO Documenta HTTP client enabled: every EO record gets a folder")
+	} else {
+		log.Println("EO Documenta disabled (EO_DOCUMENTA_ENABLED=false): EO records are created with no Documenta folder, and POST /eo-records/:id/files refuses with 503")
 	}
 
 	// Ready-to-Close service
@@ -477,6 +518,60 @@ func main() {
 	// Wire settings repo into user service to gate login token issuance on totp_enabled
 	userService.SetSettingsRepo(settingsRepo)
 
+
+	eoEscalationEventRepo := repository.NewEOEscalationEventRepository(db)
+	eoTimerRepo := repository.NewEOTimerRepository(db)
+	eoRecordRepo := repository.NewEORecordRepository(db)
+	eoTypeRepo := repository.NewEORecordTypeRepository(db)
+	eoSequenceRepo := repository.NewEOSequenceRepository(db)
+
+	// eoFolderOption is nil unless EO Documenta is enabled; the constructor
+	// skips a nil option, so the default deployment creates records with no
+	// folder rather than with a fabricated one.
+	eoRecordService := services.NewEORecordServiceWithSLA(eoRecordRepo, eoTypeRepo, eoSequenceRepo, workflowRepo, escalationPolicyRepo,
+		eoFolderOption)
+	services.EOSetAssignmentNotifier(eoRecordService, services.NewEOAssignmentNotifier(userRepo, departmentRepo, notificationService))
+	eoActionExecutor := services.NewEOActionExecutor(eoRecordService, eoRecordRepo, eoTypeRepo, userRepo, departmentRepo, notificationService)
+	eoTransitionService := services.NewEOTransitionServiceWithSLA(eoRecordRepo, eoTypeRepo, workflowRepo, eoActionExecutor, escalationPolicyRepo)
+
+	eoActionExecutor.SetTransitions(eoTransitionService)
+	services.EOSetStatusRollup(eoRecordService, eoTransitionService)
+
+	eoRecordHandler := handlers.NewEORecordHandler(eoRecordService, eoTransitionService, eoRecordRepo, eoTypeRepo)
+	if reader, ok := eoEscalationEventRepo.(repository.EOEscalatedRecordsReader); ok {
+		eoRecordHandler.WithEscalationFlag(reader)
+	}
+
+	eoFileHandler := handlers.NewEOFileHandler(eoRecordRepo, eoDocumentaClient).
+		WithFileRegister(eoTypeRepo, repository.NewEORecordFileRepository(db)).
+		WithFolderEnsurer(services.EOFolderEnsurerOf(eoRecordService))
+	eoRecordTypeHandler := handlers.NewEORecordTypeHandler(eoTypeRepo, eoRecordRepo)
+
+	// The timer worker's handler is the ROUTER, not the escalation handler.
+	// The escalation handler rejects every timer whose capability key is not
+	// eo.escalation, so handing it to the monitor directly would make a
+	// capability timer burn its retry budget and end up marked failed.
+	eoTimerMonitor := services.NewEOTimerMonitor(
+		eoTimerRepo,
+		services.NewEOTimerRouter(map[string]services.EOTimerHandler{
+			services.EOEscalationCapabilityKey: services.NewEOEscalationHandler(eoEscalationEventRepo, eoRecordRepo),
+			services.EODueWarningKey:           services.NewEODueWarningHandler(eoRecordRepo, eoTypeRepo, eoTimerRepo, userRepo, departmentRepo, roleRepo, notificationService),
+			services.EODueEscalationKey:        services.NewEODueEscalationHandler(eoRecordRepo, eoTypeRepo, eoTimerRepo, userRepo, departmentRepo, roleRepo, notificationService),
+		}),
+		eoTimerInterval(cfg),
+	)
+
+	eoLicensed := !licenseService.IsEnabled() || licenseService.IsFeatureLicensed(string(licensing.FeatureEOPlatform))
+	// The platform has two independent switches; say so when they disagree.
+	eoWarnSwitchDisagreement(cfg, eoLicensed)
+	if !eoLicensed {
+		log.Printf("EO platform: %s is not licensed, the durable-timer worker is not started", licensing.FeatureEOPlatform)
+	} else {
+		eoTimerMonitor.Start(ctx)
+		defer eoTimerMonitor.Stop()
+		eoSeedEscalationTestData(ctx, db, eoRecordService)
+	}
+
 	// Initialize GIS handler
 	gisService := services.NewGISService()
 	gisHandler := handlers.NewGISHandler(gisService)
@@ -510,12 +605,18 @@ func main() {
 		AllowMethods:     "GET,POST,PUT,DELETE,PATCH,OPTIONS",
 		AllowHeaders:     "Origin,Content-Type,Accept,Authorization",
 		AllowCredentials: corsAllowCredentials,
+
+		ExposeHeaders: "Content-Disposition,Content-Range,Accept-Ranges",
 	}))
 
 	app.Use(middleware.RequestContext())
 	app.Use(middleware.ValidationMiddleware())
 
 	// Public SSO routes (no auth required — browser redirect landing points)
+	if cfg.APIDocsEnabled {
+		apidocs.RegisterRoutes(app)
+		log.Println("API docs: EO Swagger UI at /api/docs/eo (API_DOCS_ENABLED=false to turn off)")
+	}
 	app.Get("/.well-known/jwks.json", jwksHandler.GetJWKS)
 	app.Get("/sso/callback", ssoHandler.Callback)
 
@@ -789,8 +890,54 @@ func main() {
 	queries.Delete("/:id/attachments/:attachment_id", authMiddleware.RequirePermission("queries:update"), incidentHandler.DeleteAttachment)
 	queries.Get("/:id/revisions", authMiddleware.RequirePermission("queries:view"), incidentHandler.ListRevisions)
 
+
+	eoRecords := v1.Group("/eo-records", authMiddleware.Authenticate(), licenseMiddleware.RequireLicensedFeature(string(licensing.FeatureEOPlatform)))
+	eoTypePermission := middleware.NewEOTypePermission(eoRecordRepo, eoTypeRepo)
+	eoRecordHandler.RegisterRoutes(eoRecords, authMiddleware.RequirePermission, eoTypePermission.RequireEOTypePermission)
+
+	eoFileHandler.RegisterRoutes(eoRecords, authMiddleware.RequirePermission, eoTypePermission.RequireEOTypePermission)
+
 	// Admin routes
 	admin := v1.Group("/admin", authMiddleware.Authenticate(), licenseMiddleware.LicenseGate())
+
+	// Executive Office record-type designer: types, their field definitions
+	// and the link types between them. Defining them is behind
+	// eo:types:manage; reading the catalogue is behind eo:view — the EO UI
+	// generates its registers and forms from it. The split lives in
+	// handlers.EORecordTypeHandler.RegisterRoutes, where
+	// handlers.TestEOTypeWriteRoutesStillRequireManage pins it.
+	eoRecordTypes := admin.Group("/eo-record-types", licenseMiddleware.RequireLicensedFeature(string(licensing.FeatureEOPlatform)), middleware.ActionLogger(middleware.ActionLoggerConfig{
+		Enabled:     true,
+		LogService:  actionLogService,
+		SkipMethods: []string{"GET"},
+	}))
+	eoRecordTypeHandler.RegisterRoutes(eoRecordTypes, authMiddleware.RequirePermission)
+
+	// Executive Office client sign-off. GET /eo-signoff answers what the
+	// pilot still owes the client — the field labels whose Arabic an
+	// implementer wrote, and the workflow states and transitions that were
+	// DERIVED from the client's field matrix rather than transcribed — and
+	// POST /eo-signoff/discharge clears those markers on the rows it is
+	// NAMED, which is how a sign-off is recorded. Before this the markers
+	// were write-only, so a sign-off meant hand-written SQL on a government
+	// deployment; see handlers.EOSignoffHandler for the whole of it.
+	//
+	// Same gates as the designer group above, and for the same reason: both
+	// are EO configuration administration, so both carry the EO platform
+	// feature gate and eo:types:manage (the permission itself is named in
+	// handlers.EOSignoffHandler.RegisterRoutes).
+	//
+	// ActionLogger logs the CALL, as it does for every admin mutation,
+	// including one that never reaches the handler. It captures no request
+	// body, so it cannot say which rows were discharged; the handler writes
+	// that itself, in the discharge's own transaction. The two are
+	// complementary.
+	eoSignoff := admin.Group("/eo-signoff", licenseMiddleware.RequireLicensedFeature(string(licensing.FeatureEOPlatform)), middleware.ActionLogger(middleware.ActionLoggerConfig{
+		Enabled:     true,
+		LogService:  actionLogService,
+		SkipMethods: []string{"GET"},
+	}))
+	handlers.NewEOSignoffHandler(db).RegisterRoutes(eoSignoff, authMiddleware.RequirePermission)
 
 	// User management (action logging handled by service layer for detailed old/new values)
 	usersGroup := admin.Group("/users")
@@ -1751,4 +1898,58 @@ func customErrorHandler(c *fiber.Ctx, err error) error {
 		"success": false,
 		"error":   message,
 	})
+}
+
+// eoTimerInterval is how often the EO durable-timer worker polls for due
+// timers. It is deliberately short next to the five-minute incident sweeps: a
+// timer is only as punctual as the poll that finds it.
+//
+// The value comes from cfg.EOPlatform.TimerIntervalSeconds, not from a bare
+// os.Getenv here: EO_TIMER_INTERVAL_SECONDS is read by config.Load alongside
+// its sibling EO_PLATFORM, so the two settings of one feature are read the
+// same way and config.Load stays the one place that knows what this server
+// reads from the environment.
+//
+// BOTH failure modes are named out loud. A value that is not a number at all
+// is the one that used to vanish: config's generic getEnvAsInt discards
+// strconv's error and returns the default, so a typo arrived here as an
+// ordinary positive 30 and nothing warned about anything. TimerIntervalUnparsed
+// carries the offending string out of config so it can be quoted here.
+func eoTimerInterval(cfg *config.Config) time.Duration {
+	const def = config.EOTimerIntervalDefaultSeconds * time.Second
+	if raw := cfg.EOPlatform.TimerIntervalUnparsed; raw != "" {
+		log.Printf("Warning: EO_TIMER_INTERVAL_SECONDS=%q is not a number, using default %s", raw, def)
+		return def
+	}
+	n := cfg.EOPlatform.TimerIntervalSeconds
+	if n <= 0 {
+		log.Printf("Warning: EO_TIMER_INTERVAL_SECONDS is %d, which is not a usable poll interval; using default %s", n, def)
+		return def
+	}
+	return time.Duration(n) * time.Second
+}
+
+// eoWarnSwitchDisagreement states, at startup, when the EO platform's two
+// independent switches disagree.
+//
+// EO_PLATFORM gates the SEED (database.Seed writes the base record type, the
+// smoke types and the per-type permission codes). The eo_platform LICENCE
+// gates the HTTP routes and the durable-timer worker. Nothing ties them
+// together, and each mismatch is a quiet failure of its own kind:
+//   - licence, no EO_PLATFORM: the routes are served over an UNSEEDED
+//     platform. There is no base record type, so every create fails on a type
+//     that does not exist, and the designer opens on an empty list.
+//   - EO_PLATFORM, no licence: the types, workflows and permissions are
+//     seeded and then nobody can reach them — every EO route answers from the
+//     licence middleware, and no timer ever fires.
+//
+// Neither is an error: an operator may genuinely be staging one before the
+// other. It is said out loud so it is not discovered from a support ticket.
+func eoWarnSwitchDisagreement(cfg *config.Config, licensed bool) {
+	switch {
+	case licensed && !cfg.EOPlatform.Enabled:
+		log.Printf("Warning: the %s licence is active but EO_PLATFORM is off. The EO routes are served over an UNSEEDED platform: no base record type, no record types, no per-type permissions. Set EO_PLATFORM=true and restart to seed it.", licensing.FeatureEOPlatform)
+	case !licensed && cfg.EOPlatform.Enabled:
+		log.Printf("Warning: EO_PLATFORM is on but the %s licence is not active. The EO configuration is seeded, but every EO route answers 'not licensed' and the durable-timer worker is not started.", licensing.FeatureEOPlatform)
+	}
 }
