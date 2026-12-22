@@ -34,14 +34,14 @@ type Config struct {
 	SmsFeedback                 SmsFeedbackConfig
 	Documenta                   DocumentaConfig
 	KpiDocumenta                DocumentaConfig
-	// EODocumenta is the third, separate Documenta client: EO record folders.
-	EODocumenta DocumentaConfig
+	// PlatformDocumenta is the third, separate Documenta client: Platform record folders.
+	PlatformDocumenta DocumentaConfig
 	AIQuality                   AIQualityConfig
 	Nasaq                       NasaqConfig
 	AutoAssign                  AutoAssignConfig
 	IncidentDraft               IncidentDraftConfig
 	GoalManagement              GoalManagementConfig
-	EOPlatform                  EOPlatformConfig
+	PlatformEngine                  PlatformEngineConfig
 	License                     LicenseConfig
 	Integration                 IntegrationConfig
 	FinalCloseWhatsAppFeedback  FinalCloseWhatsAppFeedbackConfig
@@ -239,13 +239,13 @@ type GoalManagementConfig struct {
 	Enabled bool // env: GOAL_MANAGEMENT
 }
 
-// EOPlatformConfig gates the Executive Office record platform's SEED. The
-// tables themselves are created on every boot by migrations.MigrateEOPlatform
-// and the HTTP surface is gated by the eo_platform licence; this flag only
+// PlatformEngineConfig gates the Executive Office record platform's SEED. The
+// tables themselves are created on every boot by migrations.MigratePlatformEngine
+// and the HTTP surface is gated by the platform_engine licence; this flag only
 // decides whether database.Seed writes the base record type, the smoke types
 // and their per-type permission codes.
-type EOPlatformConfig struct {
-	Enabled bool // env: EO_PLATFORM
+type PlatformEngineConfig struct {
+	Enabled bool // env: PLATFORM_ENGINE
 	// TimerIntervalSeconds is how often the durable-timer worker polls for due
 	// timers (default 30). It is deliberately short next to the five-minute
 	// incident sweeps: a timer is only as punctual as the poll that finds it.
@@ -254,9 +254,9 @@ type EOPlatformConfig struct {
 	// It lives here, beside Enabled, rather than being read with a bare
 	// os.Getenv at its use site in main.go: the platform's two settings are
 	// read the same way, and config.Load is the one place that knows which
-	// environment variables this server reads. env: EO_TIMER_INTERVAL_SECONDS
+	// environment variables this server reads. env: PLATFORM_TIMER_INTERVAL_SECONDS
 	TimerIntervalSeconds int
-	// TimerIntervalUnparsed is EO_TIMER_INTERVAL_SECONDS exactly as the
+	// TimerIntervalUnparsed is PLATFORM_TIMER_INTERVAL_SECONDS exactly as the
 	// environment held it, and is non-empty ONLY when the variable was set and
 	// could not be parsed as an integer. Empty means it was either unset or
 	// valid.
@@ -320,7 +320,7 @@ type EscalationConfig struct {
 	WeeklyHour   int
 	WeeklyMinute int
 
-	// EO late records: how many records one email lists, and the days late for each
+	// Platform late records: how many records one email lists, and the days late for each
 	// ladder step (Executive Office, HE Secretaries, H.E.)
 	LateRecordsLimit int
 	LadderDaysLate   []int
@@ -532,7 +532,7 @@ type LoginRateLimitConfig struct {
 }
 
 func Load() *Config {
-	eoTimerSeconds, eoTimerUnparsed := eoTimerIntervalFromEnv()
+	platformTimerSeconds, platformTimerUnparsed := platformTimerIntervalFromEnv()
 	return &Config{
 		Env: getEnv("APP_ENV", "production"),
 		APIDocsEnabled: getEnvAsBool("API_DOCS_ENABLED", getEnv("APP_ENV", "production") != "production"),
@@ -675,20 +675,20 @@ func Load() *Config {
 			WorkspaceName: getEnv("KPI_DOCUMENTA_WORKSPACE_NAME", "automax"),
 			Enabled:       getEnvAsBool("KPI_DOCUMENTA_ENABLED", false),
 		},
-		// EODocumenta is the THIRD Documenta client, for the folder each EO
+		// PlatformDocumenta is the THIRD Documenta client, for the folder each Platform
 		// record owns. It is separate from both blocks above for the same
 		// reason they are separate from each other: its own credentials and
-		// its own workspace, so EO records never land in Goals' or KPI's.
+		// its own workspace, so Platform records never land in Goals' or KPI's.
 		// Every default is empty/off on purpose — no inherited URL, no
 		// inherited workspace — so an unconfigured deployment gets the stub
 		// (see cmd/server/main.go) instead of writing into another module's
 		// Documenta. Read by cmd/server/main.go.
-		EODocumenta: DocumentaConfig{
-			BaseURL:       getEnv("EO_DOCUMENTA_BASE_URL", ""),
-			ClientID:      getEnv("EO_DOCUMENTA_CLIENT_ID", ""),
-			ClientSecret:  getEnv("EO_DOCUMENTA_CLIENT_SECRET", ""),
-			WorkspaceName: getEnv("EO_DOCUMENTA_WORKSPACE_NAME", ""),
-			Enabled:       EODocumentaEnabled(),
+		PlatformDocumenta: DocumentaConfig{
+			BaseURL:       getEnv("PLATFORM_DOCUMENTA_BASE_URL", ""),
+			ClientID:      getEnv("PLATFORM_DOCUMENTA_CLIENT_ID", ""),
+			ClientSecret:  getEnv("PLATFORM_DOCUMENTA_CLIENT_SECRET", ""),
+			WorkspaceName: getEnv("PLATFORM_DOCUMENTA_WORKSPACE_NAME", ""),
+			Enabled:       PlatformDocumentaEnabled(),
 		},
 		ReadyToClose: ReadyToCloseConfig{
 			DefaultDurationOptions:     getEnvAsStringSlice("READY_TO_CLOSE_DURATION_OPTIONS", []string{"1 Day", "2 Days", "1 Week", "2 Weeks", "1 Month", "3 Months"}),
@@ -725,10 +725,10 @@ func Load() *Config {
 		GoalManagement: GoalManagementConfig{
 			Enabled: getEnvAsBool("GOAL_MANAGEMENT", false),
 		},
-		EOPlatform: EOPlatformConfig{
-			Enabled:               getEnvAsBool("EO_PLATFORM", false),
-			TimerIntervalSeconds:  eoTimerSeconds,
-			TimerIntervalUnparsed: eoTimerUnparsed,
+		PlatformEngine: PlatformEngineConfig{
+			Enabled:               getEnvAsBool("PLATFORM_ENGINE", false),
+			TimerIntervalSeconds:  platformTimerSeconds,
+			TimerIntervalUnparsed: platformTimerUnparsed,
 		},
 		License: LicenseConfig{
 			EncryptionKey:     getEnv("LICENSE_ENCRYPTION_KEY", ""),
@@ -801,31 +801,31 @@ func getEnv(key, defaultValue string) string {
 	return defaultValue
 }
 
-// EOTimerIntervalDefaultSeconds is the poll interval used when
-// EO_TIMER_INTERVAL_SECONDS is unset, unreadable or not positive.
-const EOTimerIntervalDefaultSeconds = 30
+// PlatformTimerIntervalDefaultSeconds is the poll interval used when
+// PLATFORM_TIMER_INTERVAL_SECONDS is unset, unreadable or not positive.
+const PlatformTimerIntervalDefaultSeconds = 30
 
-// eoTimerIntervalFromEnv reads EO_TIMER_INTERVAL_SECONDS and SAYS when it
+// platformTimerIntervalFromEnv reads PLATFORM_TIMER_INTERVAL_SECONDS and SAYS when it
 // could not. getEnvAsInt, which every other numeric setting uses, discards
-// strconv's error and returns the default — so `EO_TIMER_INTERVAL_SECONDS=3O`
+// strconv's error and returns the default — so `PLATFORM_TIMER_INTERVAL_SECONDS=3O`
 // (letter O) would quietly become a perfectly ordinary 30 that no warning
 // anywhere mentions. unparsed carries the offending string out so the caller
 // can quote it; it is empty when the variable is unset or valid.
 //
 // It returns rather than logs because this package logs nothing: see
-// EOPlatformConfig.TimerIntervalUnparsed.
-func eoTimerIntervalFromEnv() (seconds int, unparsed string) {
-	raw, exists := os.LookupEnv("EO_TIMER_INTERVAL_SECONDS")
+// PlatformEngineConfig.TimerIntervalUnparsed.
+func platformTimerIntervalFromEnv() (seconds int, unparsed string) {
+	raw, exists := os.LookupEnv("PLATFORM_TIMER_INTERVAL_SECONDS")
 	trimmed := strings.TrimSpace(raw)
 	// Absent, and present-but-blank, are the same intent: a .env file
 	// routinely carries `KEY=` for "not configured", and warning about it
 	// would train the operator to ignore the warning that matters.
 	if !exists || trimmed == "" {
-		return EOTimerIntervalDefaultSeconds, ""
+		return PlatformTimerIntervalDefaultSeconds, ""
 	}
 	n, err := strconv.Atoi(trimmed)
 	if err != nil {
-		return EOTimerIntervalDefaultSeconds, raw
+		return PlatformTimerIntervalDefaultSeconds, raw
 	}
 	// A parsed but non-positive value is NOT reported here: it is readable,
 	// and the use site already refuses it by name. Reporting it as unparsed
@@ -842,18 +842,18 @@ func getEnvAsInt(key string, defaultValue int) int {
 	return defaultValue
 }
 
-// EODocumentaEnabled reports whether the Executive Office's Documenta client
-// is configured, and is the ONE place EO_DOCUMENTA_ENABLED's name and its
-// default are written. Config.EODocumenta.Enabled is this value; it is
-// exported because the EO pilot seed's boot-time obligation report must say
+// PlatformDocumentaEnabled reports whether the Executive Office's Documenta client
+// is configured, and is the ONE place PLATFORM_DOCUMENTA_ENABLED's name and its
+// default are written. Config.PlatformDocumenta.Enabled is this value; it is
+// exported because the Platform pilot seed's boot-time obligation report must say
 // which of the two deployments it is looking at
-// (database.eoLogFileFieldsAwaitingDocumenta), and a second reading of the
+// (database.platformLogFileFieldsAwaitingDocumenta), and a second reading of the
 // variable elsewhere could drift from this one.
 //
 // It reads the environment on every call, deliberately: nothing is cached at
 // init, so a boot report says what the running process was given and a test
 // may set the variable with t.Setenv.
-func EODocumentaEnabled() bool { return getEnvAsBool("EO_DOCUMENTA_ENABLED", false) }
+func PlatformDocumentaEnabled() bool { return getEnvAsBool("PLATFORM_DOCUMENTA_ENABLED", false) }
 
 func getEnvAsBool(key string, defaultValue bool) bool {
 	if value, exists := os.LookupEnv(key); exists {

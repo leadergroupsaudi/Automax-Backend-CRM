@@ -89,7 +89,7 @@ Spec §7.11 names three required mechanisms. Sensitivity and row-level `visible_
 
 **Two surfaces, and the second is the one that gets forgotten.** A route-level check answers 403 for a single record. The LIST must additionally filter, or a user without `eo:eo_decision_record:view` still sees every Decision Record in the register. Super admin bypasses both, as everywhere else in this codebase.
 
-- [ ] **Step 1: Write the failing tests** — `TestRequireEOTypePermissionRefusesAForeignType` (holder of `eo:eo_directive:view` is refused `GET /eo-records/:id` for a Decision Record, with **403**); `TestRequireEOTypePermissionAllowsTheGrantedType`; `TestEORecordListFiltersByTypePermission` (the same holder lists records and receives Directives only — assert the returned set **exactly**, not that it contains a Directive); `TestEOTypePermissionSuperAdminBypasses`.
+- [ ] **Step 1: Write the failing tests** — `TestRequireEOTypePermissionRefusesAForeignType` (holder of `eo:eo_directive:view` is refused `GET /platform-records/:id` for a Decision Record, with **403**); `TestRequireEOTypePermissionAllowsTheGrantedType`; `TestEORecordListFiltersByTypePermission` (the same holder lists records and receives Directives only — assert the returned set **exactly**, not that it contains a Directive); `TestEOTypePermissionSuperAdminBypasses`.
 - [ ] **Step 2: Run them to verify they fail.**
 - [ ] **Step 3: Implement `RequireEOTypePermission(action string) fiber.Handler`** — it resolves the record's type key from the path id or the body's `record_type_id`, builds `eo:<type_key>:<action>`, and defers to the existing permission check. Apply it beside the module-level codes on `Get`, `Update`, `Transition`, `Children`, `CreateLink` and `Create`. **The module-level code stays** — this narrows, it does not replace.
 - [ ] **Step 4: Implement the list filter** — an additive clause in `eo_record_repository.go` beside `applyEORecordVisibility`, restricting to type ids whose key the caller holds `eo:<type_key>:view` for. Follow `applyEORecordVisibility`'s shape: it lives in the repository so a new endpoint cannot bypass it.
@@ -107,7 +107,7 @@ Spec §7.11 names three required mechanisms. Sensitivity and row-level `visible_
 
 **Interfaces:**
 - Consumes: `storage.DocumentaClient.UploadFile(ctx, folderID, fileName string, fileData io.Reader, fileSize int64, metadata map[string]string) (fileID string, err error)` (`internal/storage/documenta.go:94`); the record's `documenta_folder_id`, written by C2 at `internal/services/eo_record_service.go:990`.
-- Produces: `POST /eo-records/:id/files` returning `{"documenta_file_id": "...", "file_name": "...", "file_size": N}` — the id a client then puts in a `file`/`multi_file` field.
+- Produces: `POST /platform-records/:id/files` returning `{"documenta_file_id": "...", "file_name": "...", "file_size": N}` — the id a client then puts in a `file`/`multi_file` field.
 
 Spec §7.12 fixes the pattern: *"`EnsureFolder`, then `UploadFile` with metadata tags"*, following the KPI evidence integration. Model on `internal/handlers/kpi_engagement_handler.go:455-495` — multipart form value, metadata map carrying uploader email and `uploaded_at` in RFC3339, `UploadFile` then `SetTags`, and a `SetTags` failure logged rather than failing the request.
 
@@ -139,9 +139,9 @@ Six fields hold files and are demanded: four at `required_mode = always` (`eo_in
 >
 > The relaxation is therefore **one-way** on any deployment that has filed a record.
 >
-> **UPDATE 2026-11-24 — the route now exists; this paragraph records what was true when it was written.** Plan 4's Task B1 (`c55249a`) built §7.14's confirmed-destructive edit: `PUT /admin/eo-record-types/:id` and the three field routes accept a `confirm_destructive` body `{type_key, field_key, change, reason}`, the reason is required and recorded, and the override is audited inside the edit's own transaction with the refusal it overrode. **Blocker 1 is closed at the API.** Do not defer a go-live decision on the strength of the paragraph above.
+> **UPDATE 2026-11-24 — the route now exists; this paragraph records what was true when it was written.** Plan 4's Task B1 (`c55249a`) built §7.14's confirmed-destructive edit: `PUT /admin/platform-record-types/:id` and the three field routes accept a `confirm_destructive` body `{type_key, field_key, change, reason}`, the reason is required and recorded, and the override is audited inside the edit's own transaction with the refusal it overrode. **Blocker 1 is closed at the API.** Do not defer a go-live decision on the strength of the paragraph above.
 >
-> Two caveats survive, both from Plan 3's own Task D1 and neither fixed by B1. Restoring a **create-time `always`** file field — `eo_incoming_correspondence.attachments`, `eo_draft_decision_study.draft_file`, `.study_report`, `eo_objection.proof` — still leaves those four registers uncreatable, because `POST /eo-records/:id/files` needs a record id and a create form has none. Only the two **`at_state`** evidence fields can be restored meaningfully today. And Plan 4's F5 has not yet proved any of this in a browser. The seed says so on every boot. Restoring these six fields is a **blocker gating `EO_DOCUMENTA_ENABLED=true`**, alongside verifying Documenta's real file-id spelling and the save-time folder-membership check. Do not re-introduce the original sentence anywhere.
+> Two caveats survive, both from Plan 3's own Task D1 and neither fixed by B1. Restoring a **create-time `always`** file field — `eo_incoming_correspondence.attachments`, `eo_draft_decision_study.draft_file`, `.study_report`, `eo_objection.proof` — still leaves those four registers uncreatable, because `POST /platform-records/:id/files` needs a record id and a create form has none. Only the two **`at_state`** evidence fields can be restored meaningfully today. And Plan 4's F5 has not yet proved any of this in a browser. The seed says so on every boot. Restoring these six fields is a **blocker gating `EO_DOCUMENTA_ENABLED=true`**, alongside verifying Documenta's real file-id spelling and the save-time folder-membership check. Do not re-introduce the original sentence anywhere.
 
 - [ ] **Step 1: Write the failing test** — `TestEoFileFieldsAreNotRequiredWithoutDocumenta` asserting every file field is `never` after the seed — query for `kind IN (file,multi_file) AND required_mode <> 'never'` and assert zero rows, rather than naming the fields you know about, and `TestEoIncomingCorrespondenceIsCreatableWithoutAttachments` driving a real create.
 - [ ] **Step 2: Run them to verify they fail.**
@@ -160,11 +160,11 @@ Six fields hold files and are demanded: four at `required_mode = always` (`eo_in
 
 **Interfaces:**
 - Consumes: `EOFieldDef.ArUntranslated` (`internal/models/eo_record_type.go:235`), `WorkflowState.EOClientUnconfirmed` and `WorkflowTransition.EOClientUnconfirmed` (`internal/models/workflow.go:166`, `:274`).
-- Produces: `GET /admin/eo-signoff` returning the two lists, and `POST /admin/eo-signoff/discharge` clearing named rows. Both on `eo:types:manage`.
+- Produces: `GET /admin/platform-signoff` returning the two lists, and `POST /admin/platform-signoff/discharge` clearing named rows. Both on `eo:types:manage`.
 
 Two separate gaps composed into one problem. The markers **were** write-only: nothing anywhere could clear them, so a client sign-off could only be recorded by hand-written SQL on a government deployment. And the boot-time reports that listed them were reachable only on the boot that applied the seed (fixed in Plan 2's fix wave) — so there was no live way to ask what was outstanding either.
 
-> **Both are closed by this task** (`POST /api/v1/admin/eo-signoff/discharge` and `GET /api/v1/admin/eo-signoff`). Write-only on the **designer** path is deliberate and stays — a designer save must never silently clear a sign-off, and `internal/handlers/eo_field_def_request_test.go` pins that. Read the paragraph above as the problem statement, not as current behaviour.
+> **Both are closed by this task** (`POST /api/v1/admin/platform-signoff/discharge` and `GET /api/v1/admin/platform-signoff`). Write-only on the **designer** path is deliberate and stays — a designer save must never silently clear a sign-off, and `internal/handlers/eo_field_def_request_test.go` pins that. Read the paragraph above as the problem statement, not as current behaviour.
 
 Write-only on the **designer** path is correct and stays: a designer save must not silently clear a sign-off. This adds a deliberate, audited discharge path instead, which is a different thing.
 
@@ -214,8 +214,8 @@ Six accuracy fixes ride along, all found by the same re-review:
 - Test: `internal/handlers/eo_file_handler_test.go`
 
 **Interfaces:**
-- Consumes: Task B1's `POST /eo-records/:id/files` and the EO Documenta client wired beside it; `storage.DocumentaClient`'s `GetPreviewURL`, `GetDownloadURL` and `DownloadFile`.
-- Produces: `GET /eo-records/:id/files/:file_id` (download) and `GET /eo-records/:id/files/:file_id/preview`, both gated like a record READ.
+- Consumes: Task B1's `POST /platform-records/:id/files` and the EO Documenta client wired beside it; `storage.DocumentaClient`'s `GetPreviewURL`, `GetDownloadURL` and `DownloadFile`.
+- Produces: `GET /platform-records/:id/files/:file_id` (download) and `GET /platform-records/:id/files/:file_id/preview`, both gated like a record READ.
 
 B1 built upload. **Nothing can read the file back.** The existing Documents
 module is not the fallback it appears to be: `/documents/files/:id/{download,
@@ -254,7 +254,7 @@ workspace is reachable by anyone holding `eo:view` on any type.
 - Test: drive it in a real browser (see the verification note below)
 
 **Interfaces:**
-- Consumes: `POST /eo-records/:id/files` from Task B1, returning `{documenta_file_id, file_name, file_size}`.
+- Consumes: `POST /platform-records/:id/files` from Task B1, returning `{documenta_file_id, file_name, file_size}`.
 - Produces: the `file` and `multi_file` controls in the kind→control mapping, replacing today's plain "paste a Documenta id" text input.
 
 The prototype renders file fields as a text box expecting a Documenta id, which is not something an office user has. This replaces it with a real upload.
@@ -276,7 +276,7 @@ The prototype renders file fields as a text box expecting a Documenta id, which 
 - Modify: the dynamic form renderer
 
 **Interfaces:**
-- Consumes: `POST /eo-records/search` and `GET /eo-records`; the link field's target type from the field definition's `config`.
+- Consumes: `POST /platform-records/search` and `GET /platform-records`; the link field's target type from the field definition's `config`.
 - Produces: the `link` control in the kind→control mapping.
 
 Today a `link` field is a plain id input: the user is expected to know a UUID. The picker searches records of the target type and shows reference and subject.

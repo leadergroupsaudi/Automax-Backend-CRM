@@ -31,8 +31,8 @@ type EscalationGroupService struct {
 	policyService       *EscalationPolicyService
 	notificationService *NotificationService
 	frontendURL         string
-	eoRecords           repository.EORecordRepository
-	eoTypes             repository.EORecordTypeRepository
+	platformRecords           repository.PlatformRecordRepository
+	platformTypes             repository.PlatformRecordTypeRepository
 	departments         repository.DepartmentRepository
 	cfg                 config.EscalationConfig
 }
@@ -376,7 +376,7 @@ func (s *EscalationGroupService) ProcessGroupEscalations(ctx context.Context) er
 		}
 		groupIncidents = deduped
 
-		// late EO records of the group's record types go out first, then move up the ladder
+		// late Platform records of the group's record types go out first, then move up the ladder
 		hadLateRecords := s.sendLateRecords(ctx, group, recipients)
 		s.moveLateRecordsUp(ctx, group)
 

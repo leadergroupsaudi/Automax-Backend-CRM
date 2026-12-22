@@ -87,7 +87,7 @@ An Assignment numbers `EO-DIR-YYYY-NNN-A#` under either an Execution Plan or a D
 
 ## Out of scope, recorded so nobody goes looking
 
-- **Teaching `GET /admin/eo-signoff` about the taxonomy and the role mapping.** Recommended in Plan 5's carry-forward; still a follow-up.
+- **Teaching `GET /admin/platform-signoff` about the taxonomy and the role mapping.** Recommended in Plan 5's carry-forward; still a follow-up.
 - **The provisional subject taxonomy and the five remaining role-mapping questions.** With the client.
 - **`eo_objection.proof`** — unplaceable until that workflow gains a non-terminal state.
 - **The one-shot seed problem** — a corrected one-shot step does not propagate to an already-seeded database.

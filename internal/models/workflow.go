@@ -21,7 +21,7 @@ type Workflow struct {
 	IsActive      bool      `gorm:"default:true" json:"is_active"`
 	IsDefault     bool      `gorm:"default:false" json:"is_default"`
 	RecordType    string    `gorm:"size:20;default:'incident'" json:"record_type"` // 'incident', 'request', 'complaint', 'query', 'evidence', 'both', 'all', 'dispatch'
-	// RecordTypeID binds an EO record type to this workflow. Nullable: existing rows keep the RecordType string.
+	// RecordTypeID binds an Platform record type to this workflow. Nullable: existing rows keep the RecordType string.
 	RecordTypeID *uuid.UUID `gorm:"type:uuid;index" json:"record_type_id,omitempty"`
 
 	// Matching criteria - stored as JSON arrays, empty/null means matches any value
@@ -147,26 +147,26 @@ type WorkflowState struct {
 	NewIncidentEmailTemplateCode string `gorm:"size:100" json:"new_incident_email_template_code"`
 	NewIncidentSMSTemplateCode   string `gorm:"size:100" json:"new_incident_sms_template_code"`
 
-	// EOClientUnconfirmed marks a state whose shape was DERIVED rather than
+	// PlatformClientUnconfirmed marks a state whose shape was DERIVED rather than
 	// transcribed. The seven Executive Office Core Function Flows are not in
-	// this repository, so the EO pilot's state machines were built from the
+	// this repository, so the Platform pilot's state machines were built from the
 	// client's field matrix — its "Yes at closure" cells, its CFF step
 	// numbers and its per-type prose — and nobody has signed them off. The
-	// flag is what makes that gap a QUERY (database.eoUnconfirmedStateMachines)
-	// rather than a memory, exactly as eo_field_defs.ar_untranslated does for
+	// flag is what makes that gap a QUERY (database.platformUnconfirmedStateMachines)
+	// rather than a memory, exactly as platform_field_defs.ar_untranslated does for
 	// the Arabic labels.
 	//
 	// It is write-only on the DESIGNER path, like ar_untranslated: it is
 	// absent from WorkflowStateCreateRequest and WorkflowStateUpdateRequest,
 	// so a designer save cannot clear it silently and the sign-off round
 	// works from the whole marked set. The one thing that clears it is POST
-	// /api/v1/admin/eo-signoff/discharge (handlers.EOSignoffHandler), for the
+	// /api/v1/admin/platform-signoff/discharge (handlers.PlatformSignoffHandler), for the
 	// state and transition ids it is GIVEN and no others, recorded in the
 	// action log in the same transaction. The column is additive and defaults
 	// false, exactly as Workflow.RecordTypeID and
-	// WorkflowTransition.EOActorRules are, so no incident workflow is changed
+	// WorkflowTransition.PlatformActorRules are, so no incident workflow is changed
 	// by it.
-	EOClientUnconfirmed bool `gorm:"column:eo_client_unconfirmed;not null;default:false;index" json:"eo_client_unconfirmed"`
+	PlatformClientUnconfirmed bool `gorm:"column:platform_client_unconfirmed;not null;default:false;index" json:"platform_client_unconfirmed"`
 
 	SortOrder int            `gorm:"default:0" json:"sort_order"`
 	IsActive  bool           `gorm:"default:true" json:"is_active"`
@@ -255,14 +255,14 @@ type WorkflowTransition struct {
 	ViewAssigneUserList bool `gorm:"default:false" json:"view_assigne_user_list"`
 	// If auto_match_user=true and view_assigne_user_list=true: expose the list of matched users in the transition response
 
-	// EOActorRules permits the user(s) named in a FIELD of the record, or of
+	// PlatformActorRules permits the user(s) named in a FIELD of the record, or of
 	// one of its ancestors, to run this transition — the third actor rule of
 	// spec §7.15, beside AllowedRoles and RequireAssignee. It is a jsonb list
 	// of {"field_key":"...","from":"self|parent|root"};
-	// services.ParseTransitionActorRules decodes it, and only the EO
+	// services.ParseTransitionActorRules decodes it, and only the Platform
 	// transition engine reads it, so the incident path is unchanged. The
 	// column is additive and nullable, exactly as Workflow.RecordTypeID is.
-	EOActorRules datatypes.JSON `gorm:"column:eo_actor_rules;type:jsonb;default:'[]'::jsonb" json:"eo_actor_rules,omitempty"`
+	PlatformActorRules datatypes.JSON `gorm:"column:platform_actor_rules;type:jsonb;default:'[]'::jsonb" json:"platform_actor_rules,omitempty"`
 
 	// Requirements, Actions and Field Changes
 	Requirements []TransitionRequirement `gorm:"foreignKey:TransitionID" json:"requirements,omitempty"`
@@ -279,31 +279,31 @@ type WorkflowTransition struct {
 	IsActive        bool `gorm:"default:true" json:"is_active"`
 	IsFinalClose    bool `gorm:"default:false" json:"is_final_close"` // IsFinalClose marks this transition as the definitive closure from a Ready-to-Close state — triggers SMS to citizen.
 
-	// EOClientUnconfirmed marks a transition the EO pilot DERIVED rather than
-	// transcribed; see WorkflowState.EOClientUnconfirmed for the whole of it.
-	EOClientUnconfirmed bool `gorm:"column:eo_client_unconfirmed;not null;default:false;index" json:"eo_client_unconfirmed"`
+	// PlatformClientUnconfirmed marks a transition the Platform pilot DERIVED rather than
+	// transcribed; see WorkflowState.PlatformClientUnconfirmed for the whole of it.
+	PlatformClientUnconfirmed bool `gorm:"column:platform_client_unconfirmed;not null;default:false;index" json:"platform_client_unconfirmed"`
 
 	SortOrder int            `gorm:"default:0" json:"sort_order"`
 	CreatedAt time.Time      `json:"created_at"`
 	UpdatedAt time.Time      `json:"updated_at"`
 	DeletedAt gorm.DeletedAt `gorm:"index" json:"-"`
 
-	// Computed per record by the EO available-transitions read; never stored.
+	// Computed per record by the Platform available-transitions read; never stored.
 	// BlockedBy holds every blocking child and is json:"-" on purpose: naming a
 	// child the caller cannot see discloses a record §7.11 conceals. The handler
 	// fills BlockingReferences with the VISIBLE ones and BlockingHiddenCount with
 	// the rest, which are counted and never named.
 	//
-	// THAT COUNT IS DEFENCE IN DEPTH, NOT A BOUNDARY. GET /eo-records/:id serves
+	// THAT COUNT IS DEFENCE IN DEPTH, NOT A BOUNDARY. GET /platform-records/:id serves
 	// `values.referral_tree`, which today names outstanding referral branches —
 	// blockers among them, since a referral link type carries
 	// blocks_parent_closure — by reference and id to any caller entitled to the
 	// parent, §7.11-restricted or not. So this route withholding a name does not
 	// mean the caller cannot learn it: the record detail page loads both. See
-	// handlers.eoBlockerProbe.split and services/eo_capability_referral_tree.go;
+	// handlers.platformBlockerProbe.split and services/platform_capability_referral_tree.go;
 	// the policy question is with the client and unanswered.
 	Blocked             bool       `gorm:"-" json:"blocked,omitempty"`
-	BlockedBy           []EORecord `gorm:"-" json:"-"`
+	BlockedBy           []PlatformRecord `gorm:"-" json:"-"`
 	BlockingReferences  []string   `gorm:"-" json:"blocking_references,omitempty"`
 	BlockingHiddenCount int        `gorm:"-" json:"blocking_hidden_count,omitempty"`
 }

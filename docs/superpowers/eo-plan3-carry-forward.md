@@ -139,7 +139,7 @@ Task D2: complete (frontend commit f367fd4..8fa051a, review clean first pass, 4 
 
 The reviewer verified rather than accepted, and the two contested claims both
 went the implementer's way — against MY briefs, not its own:
-- It logged in and pulled `/admin/eo-record-types/:id/fields` for EVERY type.
+- It logged in and pulled `/admin/platform-record-types/:id/fields` for EVERY type.
   Link fields split cleanly: `from_stage`, `supersedes` x2 and
   `parent_referral` carry `target_type_key`; `origin_record`,
   `record_type_id` and `parent_record_id` carry `{}`. "The earlier brief's
@@ -152,7 +152,7 @@ went the implementer's way — against MY briefs, not its own:
 It also closed most of the implementer's own disclosed gap by MEASURING the
 server side: against the live API, a Directive type id returns 5 rows,
 unscoped returns 7, scoped + search:"Browser" returns 3. So
-`POST /eo-records/search` genuinely honours `record_type_id`, and the
+`POST /platform-records/search` genuinely honours `record_type_id`, and the
 unverified remainder is one `find` over the type catalogue.
 
 Task D2: minor (deferred): orphaned doc comment in src/types/eoRecord.ts (~158) — the new interface was inserted between a comment and the interface it described. Same defect shape as the fix wave's ⚠️2 in the backend.
@@ -714,7 +714,7 @@ Task C1: minor (deferred): the 403 tests use a stand-in permission middleware, a
 D1 observes: re-tightening the four `always` file fields "reintroduces it,
 since no client can mint a file id before the record exists."
 
-That is structural and NOT about Documenta. `POST /eo-records/:id/files`
+That is structural and NOT about Documenta. `POST /platform-records/:id/files`
 needs a record id; a create-time `always` file field demands one before the
 record exists. So even with Documenta fully connected, restoring those four
 to `always` makes four registers uncreatable again.

@@ -13,7 +13,7 @@ import (
 // StubFileIDPrefix is what StubDocumentaClient.UploadFile puts in front of the
 // uuid it invents, so a stub file id is recognisable as one.
 //
-// It is exported so that services.eoIsDocumentaFileID — the SHAPE check EO
+// It is exported so that services.platformIsDocumentaFileID — the SHAPE check Platform
 // file fields apply, spec §7.12 — can accept an uploaded stub id without
 // repeating the literal, and so that a change to the format reaches that
 // check. It covers UploadFile ALONE. The browsing and search methods below

@@ -32,7 +32,7 @@ grants, 3 live lookup categories, 19 lookup values, 432 role grants.**
 ## MUST REACH THE CLIENT
 
 Both of these live only in Go comments and task reports today, and
-`GET /api/v1/admin/eo-signoff` — which reports untranslated labels and
+`GET /api/v1/admin/platform-signoff` — which reports untranslated labels and
 unconfirmed states — knows nothing about either. **Recommended follow-up, NOT
 done here: teach that endpoint the taxonomy and the role mapping**, so the
 sign-off list is the single place an administrator reads what is still
@@ -60,7 +60,7 @@ description says PROVISIONAL.
 | `street_lighting` | Street lighting | إنارة الشوارع |
 | `food_safety` | Food safety and inspection | سلامة الأغذية والرقابة عليها |
 
-The first five are the slugs `scripts/eo-demo-data.py` already stores; a test
+The first five are the slugs `scripts/platform-demo-data.py` already stores; a test
 reads that script and fails if any slug it uses is missing from the taxonomy.
 
 ### 2. Six role-mapping questions, one of them blocking
@@ -123,7 +123,7 @@ process roles. It is not one.
 Structurally the clause holds: the four create-time file fields are off
 `always`, so no create form demands a file it cannot accept. **Operationally
 it does not.** With `EO_DOCUMENTA_ENABLED=false` no upload route can mint a
-file id — `POST /eo-records/:id/files` answers 503 — so a requirement at
+file id — `POST /platform-records/:id/files` answers 503 — so a requirement at
 `at_state` blocks the transition *into* that state.
 
 **Three live records are deadlocked today:**
@@ -220,7 +220,7 @@ sniff reads 16 bytes; F4's Back-to-Home is a ghost button rather than
 
 Pre-existing, found while working and not fixed: `POST /admin/lookups/categories`
 ignores `is_active:false` and always creates the category active; there is no
-DELETE route for eo-records (405, very likely deliberate — a register is a
+DELETE route for platform-records (405, very likely deliberate — a register is a
 statutory audit trail); workflow state names stay English under `dir=rtl`;
 `kpi_engagement_handler.go` stores an unvalidated `MimeType` and echoes it as
 `Content-Type` with no `nosniff`, which is why F3's byte-signature check is

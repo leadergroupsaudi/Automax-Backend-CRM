@@ -18,11 +18,11 @@ import (
 // repository compared case-insensitively every spelling returned [].
 // Mutation: restore `lookup_categories.code = ?` in ListValuesByCategoryCode.
 func TestLookupByCodeServesTheSeededSubjectTaxonomy(t *testing.T) {
-	db := eoSignoffTestDB(t)
+	db := platformSignoffTestDB(t)
 	app := fiber.New()
 	app.Get("/lookups/:code", NewLookupHandler(repository.NewLookupRepository(db)).GetValuesByCategoryCode)
 
-	for _, spelling := range []string{"eo_subject_taxonomy", "EO_SUBJECT_TAXONOMY", "Eo_Subject_Taxonomy"} {
+	for _, spelling := range []string{"platform_subject_taxonomy", "PLATFORM_SUBJECT_TAXONOMY", "Eo_Subject_Taxonomy"} {
 		resp, err := app.Test(httptest.NewRequest("GET", "/lookups/"+spelling, nil))
 		if err != nil {
 			t.Fatal(err)

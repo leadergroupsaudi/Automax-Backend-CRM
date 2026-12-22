@@ -123,15 +123,15 @@ func TestFindByCode(t *testing.T) {
 	}
 }
 
-func TestEOPlatformFeatureIsCatalogued(t *testing.T) {
-	f := Find(FeatureEOPlatform)
+func TestPlatformEngineFeatureIsCatalogued(t *testing.T) {
+	f := Find(FeaturePlatformEngine)
 	if f == nil {
-		t.Fatal("FeatureEOPlatform missing from Catalog")
+		t.Fatal("FeaturePlatformEngine missing from Catalog")
 	}
 	if len(f.PermissionModules) != 1 || f.PermissionModules[0] != "eo" {
 		t.Errorf("PermissionModules = %v, want [eo]", f.PermissionModules)
 	}
-	if got := FeatureForModule("eo"); got == nil || *got != FeatureEOPlatform {
-		t.Errorf("FeatureForModule(eo) = %v, want FeatureEOPlatform", got)
+	if got := FeatureForModule("eo"); got == nil || *got != FeaturePlatformEngine {
+		t.Errorf("FeatureForModule(eo) = %v, want FeaturePlatformEngine", got)
 	}
 }

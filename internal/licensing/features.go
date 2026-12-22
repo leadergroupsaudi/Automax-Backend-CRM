@@ -27,7 +27,7 @@ const (
 	FeatureSSO           FeatureCode = "sso"
 	FeatureCommunication FeatureCode = "communication"
 	FeatureCallCentre    FeatureCode = "call_centre"
-	FeatureEOPlatform    FeatureCode = "eo_platform"
+	FeaturePlatformEngine    FeatureCode = "platform_engine"
 )
 
 // Feature is the canonical descriptor for a licensable feature.
@@ -140,7 +140,7 @@ var Catalog = []Feature{
 		TierMinimum:       "enterprise",
 	},
 	{
-		Code:              FeatureEOPlatform,
+		Code:              FeaturePlatformEngine,
 		Name:              "Executive Office Platform",
 		Description:       "Configurable record types with custom fields, stage-based workflows, approvals and attachments for executive-office operations.",
 		PermissionModules: []string{"eo"},

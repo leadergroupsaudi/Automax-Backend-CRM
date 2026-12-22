@@ -1,0 +1,1873 @@
+package handlers
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http/httptest"
+	"os"
+	"strings"
+	"testing"
+
+	"github.com/automax/backend/internal/models"
+	"github.com/automax/backend/internal/repository"
+	"github.com/automax/backend/internal/services"
+	"github.com/automax/backend/pkg/constants"
+	"github.com/automax/backend/pkg/validation"
+	"github.com/gofiber/fiber/v2"
+	"github.com/google/uuid"
+)
+
+// ── fakes ───────────────────────────────────────────────────────────────────
+//
+// Every fake EMBEDS the interface and overrides only the methods the test
+// under it calls. A hand-written method set would quietly become more capable
+// than the real repository, which is how a guard in this plan became dead code.
+
+type platformFakeRecordService struct {
+	services.PlatformRecordService
+	created     *models.PlatformRecord
+	createErr   error
+	updated     *models.PlatformRecord
+	updateErr   error
+	createCalls int
+	updateCalls int
+}
+
+func (f *platformFakeRecordService) Create(_ context.Context, _ *models.PlatformRecordCreateRequest, _ *models.User) (*models.PlatformRecord, error) {
+	f.createCalls++
+	return f.created, f.createErr
+}
+
+func (f *platformFakeRecordService) Update(_ context.Context, _ uuid.UUID, _ *models.PlatformRecordUpdateRequest, _ *models.User) (*models.PlatformRecord, error) {
+	f.updateCalls++
+	return f.updated, f.updateErr
+}
+
+type platformFakeRecordRepo struct {
+	repository.PlatformRecordRepository
+	listFilter *models.PlatformRecordFilter
+	listOut    []models.PlatformRecord
+	listTotal  int64
+	listErr    error
+	anyByID    *models.PlatformRecord
+	byID       map[uuid.UUID]*models.PlatformRecord
+	// visibleRows is what the register returns for a scoped read. It stands
+	// in for applyPlatformRecordVisibility's WHERE clause and is NOT a second
+	// implementation of it: the rule itself is the repository's and is
+	// covered there (repository.TestPlatformRecordListFilterByParentID).
+	visibleRows  []models.PlatformRecord
+	visibleTotal int64
+	// visibleIDs, when non-nil, is the set of ids a SINGLE-record visibility
+	// probe (filter.RecordID) finds. It is strictly narrower than the real
+	// WHERE clause, never wider.
+	//
+	// It models the BODY axis of §7.11 only, and it is keyed on the bare id,
+	// which the schema does not guarantee to be unique — see visibleKeys for
+	// the case where that matters.
+	visibleIDs map[uuid.UUID]bool
+	// visibleKeys, when non-nil, replaces visibleIDs for the single-record
+	// probe and decides on the COMPOSITE key (id, record_type_id), which is
+	// what platform_records is actually keyed by. It exists so a test can express
+	// two records that share an id in two registers with DIFFERENT
+	// visibility — legal, since the partition key must appear in the primary
+	// key — which visibleIDs cannot represent at all.
+	visibleKeys map[platformFakeRecordKey]bool
+	// typeViewKeys, when non-nil, turns on the PER-TYPE axis of §7.11: it
+	// maps a record type id to its key, and List then answers a probe only
+	// if filter.PermissionCodes carries that type's eo:<key>:view. This is
+	// the repository's own clause (applyPlatformRecordVisibility narrows to the
+	// types the codes grant view on) modelled just far enough to be driven
+	// from a handler test; the clause itself is covered in the repository.
+	typeViewKeys  map[uuid.UUID]string
+	childrenCalls int
+	linksFrom     []models.PlatformRecordLink
+	createdLinks  []*models.PlatformRecordLink
+	// totalByType, when non-nil, is how many records each record type holds.
+	// List then answers only for the types the filter NAMES, which is what
+	// makes "the ancestor has none of its own, its descendant has some" a
+	// distinguishable case rather than one flat number.
+	totalByType map[uuid.UUID]int64
+}
+
+func (f *platformFakeRecordRepo) List(_ context.Context, filter *models.PlatformRecordFilter) ([]models.PlatformRecord, int64, error) {
+	copied := *filter
+	f.listFilter = &copied
+	if f.listErr != nil {
+		return nil, 0, f.listErr
+	}
+	if f.totalByType != nil {
+		var total int64
+		for _, id := range filter.RecordTypeID {
+			parsed, err := uuid.Parse(id)
+			if err != nil {
+				return nil, 0, err
+			}
+			total += f.totalByType[parsed]
+		}
+		return nil, total, nil
+	}
+	if (f.visibleIDs != nil || f.visibleKeys != nil) && filter.RecordID != nil {
+		typeID, err := f.probeTypeID(filter)
+		if err != nil {
+			return nil, 0, err
+		}
+		// The per-type gate first: a caller holding no view code on this
+		// register sees nothing of it, whatever the body rule would say.
+		if !f.typeViewGranted(typeID, filter.PermissionCodes) {
+			return nil, 0, nil
+		}
+		if f.probeVisible(platformFakeRecordKey{ID: *filter.RecordID, TypeID: typeID}) {
+			return []models.PlatformRecord{{ID: *filter.RecordID, RecordTypeID: typeID}}, 1, nil
+		}
+		return nil, 0, nil
+	}
+	if f.visibleRows != nil {
+		return f.visibleRows, f.visibleTotal, nil
+	}
+	return f.listOut, f.listTotal, nil
+}
+
+// platformFakeRecordKey is the register's REAL key for a record: platform_records is
+// partitioned by record_type_id, so the primary key is composite and an id
+// alone identifies nothing.
+type platformFakeRecordKey struct {
+	ID     uuid.UUID
+	TypeID uuid.UUID
+}
+
+// probeTypeID is the single type a visibility probe names. platformVisibleScoped
+// always sets exactly one; anything else is the handler asking a question the
+// repository was never asked, so the fake fails rather than guessing.
+func (f *platformFakeRecordRepo) probeTypeID(filter *models.PlatformRecordFilter) (uuid.UUID, error) {
+	if len(filter.RecordTypeID) != 1 {
+		return uuid.Nil, fmt.Errorf("visibility probe named %d record types, want exactly 1", len(filter.RecordTypeID))
+	}
+	return uuid.Parse(filter.RecordTypeID[0])
+}
+
+func (f *platformFakeRecordRepo) probeVisible(key platformFakeRecordKey) bool {
+	if f.visibleKeys != nil {
+		return f.visibleKeys[key]
+	}
+	return f.visibleIDs[key.ID]
+}
+
+func (f *platformFakeRecordRepo) typeViewGranted(typeID uuid.UUID, codes []string) bool {
+	if f.typeViewKeys == nil {
+		return true
+	}
+	want := models.PlatformTypePermissionCode(f.typeViewKeys[typeID], models.PlatformTypePermissionView)
+	for _, code := range codes {
+		if code == want {
+			return true
+		}
+	}
+	return false
+}
+
+func (f *platformFakeRecordRepo) GetAnyByID(_ context.Context, id uuid.UUID) (*models.PlatformRecord, error) {
+	if rec, ok := f.byID[id]; ok {
+		return rec, nil
+	}
+	return f.anyByID, nil
+}
+
+func (f *platformFakeRecordRepo) LinksFrom(_ context.Context, _ uuid.UUID) ([]models.PlatformRecordLink, error) {
+	return f.linksFrom, nil
+}
+
+func (f *platformFakeRecordRepo) CreateLink(_ context.Context, link *models.PlatformRecordLink) error {
+	f.createdLinks = append(f.createdLinks, link)
+	return nil
+}
+
+// Children is overridden only to prove nothing calls it any more: it takes no
+// actor and applies no visibility, so the children endpoint must not use it.
+func (f *platformFakeRecordRepo) Children(_ context.Context, _ uuid.UUID, _ *uuid.UUID) ([]models.PlatformRecord, error) {
+	f.childrenCalls++
+	return nil, nil
+}
+
+type platformFakeTypeRepo struct {
+	repository.PlatformRecordTypeRepository
+	byID             *models.PlatformRecordType
+	fieldDefs        []models.PlatformFieldDef
+	all              []models.PlatformRecordType
+	linkTypes        []models.PlatformLinkType
+	linkTypeByKey    *models.PlatformLinkType
+	updateCalls      int
+	deleteCalls      int
+	createFieldCalls int
+	deleteFieldCalls int
+	// children is the inheritance tree, keyed by parent type id. The §7.14
+	// guard rails are now asked about a type's whole SUBTREE, so a fake that
+	// answered "no children" unconditionally would be MORE PERMISSIVE than
+	// the repository — which is exactly the shape of dead guard this plan
+	// keeps producing.
+	children map[uuid.UUID][]models.PlatformRecordType
+}
+
+func (f *platformFakeTypeRepo) GetLinkTypeByKey(_ context.Context, key string) (*models.PlatformLinkType, error) {
+	if f.linkTypeByKey != nil && f.linkTypeByKey.Key == key {
+		return f.linkTypeByKey, nil
+	}
+	return nil, nil
+}
+
+func (f *platformFakeTypeRepo) GetByID(_ context.Context, _ uuid.UUID) (*models.PlatformRecordType, error) {
+	return f.byID, nil
+}
+
+func (f *platformFakeTypeRepo) Ancestors(_ context.Context, _ *models.PlatformRecordType) ([]models.PlatformRecordType, error) {
+	return nil, nil
+}
+
+func (f *platformFakeTypeRepo) GetByKey(_ context.Context, _ string) (*models.PlatformRecordType, error) {
+	return nil, nil
+}
+
+func (f *platformFakeTypeRepo) FieldDefs(_ context.Context, _ []uuid.UUID) ([]models.PlatformFieldDef, error) {
+	return f.fieldDefs, nil
+}
+
+func (f *platformFakeTypeRepo) ChildTypes(_ context.Context, parentID uuid.UUID) ([]models.PlatformRecordType, error) {
+	return f.children[parentID], nil
+}
+
+// DescendantIDs walks the same tree the repository walks: rootID, then
+// everything beneath it.
+func (f *platformFakeTypeRepo) DescendantIDs(_ context.Context, rootID uuid.UUID) ([]uuid.UUID, error) {
+	out := []uuid.UUID{rootID}
+	for i := 0; i < len(out); i++ {
+		for _, c := range f.children[out[i]] {
+			out = append(out, c.ID)
+		}
+	}
+	return out, nil
+}
+
+func (f *platformFakeTypeRepo) Delete(_ context.Context, _ uuid.UUID) error {
+	f.deleteCalls++
+	return nil
+}
+
+func (f *platformFakeTypeRepo) CreateFieldDef(_ context.Context, _ *models.PlatformFieldDef) error {
+	f.createFieldCalls++
+	return nil
+}
+
+func (f *platformFakeTypeRepo) DeleteFieldDef(_ context.Context, _ uuid.UUID) error {
+	f.deleteFieldCalls++
+	return nil
+}
+
+func (f *platformFakeTypeRepo) List(_ context.Context) ([]models.PlatformRecordType, error) {
+	return f.all, nil
+}
+
+func (f *platformFakeTypeRepo) ListLinkTypes(_ context.Context) ([]models.PlatformLinkType, error) {
+	return f.linkTypes, nil
+}
+
+func (f *platformFakeTypeRepo) Update(_ context.Context, _ *models.PlatformRecordType) error {
+	f.updateCalls++
+	return nil
+}
+
+// platformTestActor installs an authenticated user, the way the auth middleware does.
+func platformTestActor(user *models.User) fiber.Handler {
+	return func(c *fiber.Ctx) error {
+		c.Locals(constants.ContextKeys.User, user)
+		return c.Next()
+	}
+}
+
+// platformNoPerm stands in for authMiddleware.RequirePermission in a test app: the
+// route SET is what is under test, not the permission check.
+func platformNoPerm(_ ...string) fiber.Handler {
+	return func(c *fiber.Ctx) error { return c.Next() }
+}
+
+// platformNoTypePerm is the same stand-in for §7.11's per-type gate. Tests that are
+// about the route SET or about a handler's body use it; the gate itself is
+// tested in internal/middleware, and the routes that must CARRY it are pinned
+// by TestPlatformRecordRoutesCarryThePerTypeGate.
+func platformNoTypePerm(_ string) fiber.Handler {
+	return func(c *fiber.Ctx) error { return c.Next() }
+}
+
+func platformTestUser() *models.User {
+	return &models.User{ID: uuid.New(), IsSuperAdmin: true}
+}
+
+// platformInitValidator installs the process-wide validator the list path runs the
+// filter through. main.go calls it at startup; a test app does not.
+func platformInitValidator(t *testing.T) {
+	t.Helper()
+	validation.InitValidatorRegistry()
+}
+
+// ── tests ───────────────────────────────────────────────────────────────────
+
+func TestCreatePlatformRecordReturns201WithEnvelope(t *testing.T) {
+	rec := &models.PlatformRecord{ID: uuid.New(), RecordTypeID: uuid.New(), Reference: "EO-DIR-2026-001"}
+	svc := &platformFakeRecordService{created: rec}
+	h := NewPlatformRecordHandler(svc, nil, &platformFakeRecordRepo{}, &platformFakeTypeRepo{})
+
+	app := fiber.New()
+	app.Use(platformTestActor(platformTestUser()))
+	app.Post("/platform-records", h.Create)
+
+	body, _ := json.Marshal(models.PlatformRecordCreateRequest{RecordTypeID: rec.RecordTypeID})
+	req := httptest.NewRequest("POST", "/platform-records", bytes.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := app.Test(req)
+	if err != nil {
+		t.Fatalf("app.Test: %v", err)
+	}
+	if resp.StatusCode != fiber.StatusCreated {
+		t.Errorf("status = %d, want %d", resp.StatusCode, fiber.StatusCreated)
+	}
+	var out struct {
+		Success bool `json:"success"`
+		Data    struct {
+			Reference string `json:"reference"`
+		} `json:"data"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if !out.Success {
+		t.Errorf("success = %v, want true", out.Success)
+	}
+	if out.Data.Reference != rec.Reference {
+		t.Errorf("data.reference = %q, want %q", out.Data.Reference, rec.Reference)
+	}
+}
+
+func TestCreatePlatformRecordValidationErrorShape(t *testing.T) {
+	svc := &platformFakeRecordService{createErr: &services.PlatformValidationError{
+		Fields: map[string]string{"subject_ar": "is required"},
+	}}
+	h := NewPlatformRecordHandler(svc, nil, &platformFakeRecordRepo{}, &platformFakeTypeRepo{})
+
+	app := fiber.New()
+	app.Use(platformTestActor(platformTestUser()))
+	app.Post("/platform-records", h.Create)
+
+	body, _ := json.Marshal(models.PlatformRecordCreateRequest{RecordTypeID: uuid.New()})
+	req := httptest.NewRequest("POST", "/platform-records", bytes.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := app.Test(req)
+	if err != nil {
+		t.Fatalf("app.Test: %v", err)
+	}
+	if resp.StatusCode != fiber.StatusBadRequest {
+		t.Errorf("status = %d, want %d", resp.StatusCode, fiber.StatusBadRequest)
+	}
+	var out struct {
+		Success bool              `json:"success"`
+		Error   string            `json:"error"`
+		Errors  map[string]string `json:"errors"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if out.Success {
+		t.Errorf("success = %v, want false", out.Success)
+	}
+	// BOTH KEYS. The map is what the form needs, and `error` is what any
+	// client that is not that form shows the user: the Platform client renders
+	// `message || error` and had nothing to render, so a refusal naming the
+	// exact field read as a generic failure.
+	if !strings.Contains(out.Error, "subject_ar") {
+		t.Errorf("error = %q, want a human-readable line naming subject_ar: a client that reads `message || error` shows a generic failure without it", out.Error)
+	}
+	if got := out.Errors["subject_ar"]; got != "is required" {
+		t.Errorf("errors[subject_ar] = %q, want %q: the field map must NOT be removed, it is what a form needs", got, "is required")
+	}
+}
+
+func TestListPlatformRecordsClampsLimit(t *testing.T) {
+	cases := []struct {
+		name      string
+		query     string
+		wantLimit int
+		wantPage  int
+	}{
+		{"limit=0 is clamped to the default", "?limit=0", 20, 1},
+		{"no limit at all", "", 20, 1},
+		{"page=0 is clamped to 1", "?page=0", 20, 1},
+
+		{"a valid limit is kept", "?limit=5&page=3", 5, 3},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			platformInitValidator(t)
+			repo := &platformFakeRecordRepo{listOut: []models.PlatformRecord{}, listTotal: 0}
+			h := NewPlatformRecordHandler(&platformFakeRecordService{}, nil, repo, &platformFakeTypeRepo{})
+
+			app := fiber.New()
+			app.Use(platformTestActor(platformTestUser()))
+			app.Get("/platform-records", h.List)
+
+			resp, err := app.Test(httptest.NewRequest("GET", "/platform-records"+tc.query, nil))
+			if err != nil {
+				t.Fatalf("app.Test: %v", err)
+			}
+			if resp.StatusCode != fiber.StatusOK {
+				t.Fatalf("status = %d, want 200", resp.StatusCode)
+			}
+			var out struct {
+				Limit      int   `json:"limit"`
+				Page       int   `json:"page"`
+				TotalPages int   `json:"total_pages"`
+				TotalItems int64 `json:"total_items"`
+			}
+			if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+				t.Fatalf("decode: %v", err)
+			}
+			if out.Limit != tc.wantLimit {
+				t.Errorf("limit = %d, want %d", out.Limit, tc.wantLimit)
+			}
+			if out.Page != tc.wantPage {
+				t.Errorf("page = %d, want %d", out.Page, tc.wantPage)
+			}
+			if repo.listFilter == nil {
+				t.Fatal("repository List was never called")
+			}
+			if repo.listFilter.Limit < 1 {
+				t.Errorf("filter.Limit = %d, want >= 1", repo.listFilter.Limit)
+			}
+		})
+	}
+
+	// Above the declared maximum is the caller's mistake, not something to
+	// clamp silently: PlatformRecordFilter declares max=100 and the field-error map
+	// says which key was wrong. The register is never queried.
+	t.Run("limit above the maximum is rejected before the register is read", func(t *testing.T) {
+		platformInitValidator(t)
+		repo := &platformFakeRecordRepo{}
+		h := NewPlatformRecordHandler(&platformFakeRecordService{}, nil, repo, &platformFakeTypeRepo{})
+
+		app := fiber.New()
+		app.Use(platformTestActor(platformTestUser()))
+		app.Get("/platform-records", h.List)
+
+		resp, err := app.Test(httptest.NewRequest("GET", "/platform-records?limit=5000", nil))
+		if err != nil {
+			t.Fatalf("app.Test: %v", err)
+		}
+		if resp.StatusCode != fiber.StatusBadRequest {
+			t.Errorf("status = %d, want 400", resp.StatusCode)
+		}
+		if repo.listFilter != nil {
+			t.Errorf("repository List was called with %+v, want no call", repo.listFilter)
+		}
+	})
+}
+
+func TestPlatformRecordRoutesOrderStaticBeforeParam(t *testing.T) {
+	platformInitValidator(t)
+	repo := &platformFakeRecordRepo{listOut: []models.PlatformRecord{}, listTotal: 0}
+	h := NewPlatformRecordHandler(&platformFakeRecordService{}, nil, repo, &platformFakeTypeRepo{})
+
+	app := fiber.New()
+	app.Use(platformTestActor(platformTestUser()))
+	// The REAL route set, in the order main.go registers it.
+	h.RegisterRoutes(app.Group("/platform-records"), platformNoPerm, platformNoTypePerm)
+
+	resp, err := app.Test(httptest.NewRequest("GET", "/platform-records/my-assigned", nil))
+	if err != nil {
+		t.Fatalf("app.Test: %v", err)
+	}
+	// /:id would reject "my-assigned" as an id with 400; the literal route
+	// answers with the paginated envelope.
+	if resp.StatusCode != fiber.StatusOK {
+		t.Fatalf("GET /platform-records/my-assigned status = %d, want 200: the /:id route matched first", resp.StatusCode)
+	}
+	var out map[string]any
+	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if _, ok := out["total_items"]; !ok {
+		t.Errorf("body = %v, want the paginated envelope from the my-assigned handler", out)
+	}
+	if repo.listFilter == nil {
+		t.Fatal("the my-assigned handler never listed: the /:id route matched first")
+	}
+	if len(repo.listFilter.AssignedUser) != 1 {
+		t.Errorf("filter.AssignedUser = %v, want the actor's id", repo.listFilter.AssignedUser)
+	}
+}
+
+// The designer has the same hazard one level down: /platform-record-types/link-types
+// is a literal that /:id would swallow, and the by-id handler would answer 400
+// for an unparseable id rather than listing the link types.
+func TestPlatformRecordTypeRoutesOrderStaticBeforeParam(t *testing.T) {
+	types := &platformFakeTypeRepo{}
+	h := NewPlatformRecordTypeHandler(types, &platformFakeRecordRepo{})
+
+	app := fiber.New()
+	app.Use(platformTestActor(platformTestUser()))
+	h.RegisterRoutes(app.Group("/platform-record-types"), platformNoPerm)
+
+	resp, err := app.Test(httptest.NewRequest("GET", "/platform-record-types/link-types", nil))
+	if err != nil {
+		t.Fatalf("app.Test: %v", err)
+	}
+	if resp.StatusCode != fiber.StatusOK {
+		t.Fatalf("GET /platform-record-types/link-types status = %d, want 200: the /:id route matched first", resp.StatusCode)
+	}
+	var out struct {
+		Success bool                `json:"success"`
+		Data    []models.PlatformLinkType `json:"data"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if !out.Success {
+		t.Errorf("success = %v, want true", out.Success)
+	}
+}
+
+func TestUpdatePlatformRecordTypeRejectsDestructiveEdit(t *testing.T) {
+	typeID := uuid.New()
+	before := &models.PlatformRecordType{
+		ID:               typeID,
+		Key:              "platform_directive",
+		Name:             "Directive",
+		ReferencePrefix:  "EO-DIR",
+		ReferencePattern: "EO-DIR-YYYY-NNN",
+	}
+	cases := []struct {
+		name        string
+		body        map[string]any
+		hasRecords  int64
+		wantStatus  int
+		wantUpdates int
+	}{
+		{
+			name: "changing the reference prefix while records exist",
+			body: map[string]any{
+				"key": "platform_directive", "name": "Directive",
+				"reference_prefix": "EO-NEW", "reference_pattern": "EO-DIR-YYYY-NNN",
+			},
+			hasRecords: 1, wantStatus: fiber.StatusBadRequest, wantUpdates: 0,
+		},
+		{
+			name: "changing the reference pattern while records exist",
+			body: map[string]any{
+				"key": "platform_directive", "name": "Directive",
+				"reference_prefix": "EO-DIR", "reference_pattern": "EO-DIR-YYYY-NNNN",
+			},
+			hasRecords: 1, wantStatus: fiber.StatusBadRequest, wantUpdates: 0,
+		},
+		{
+			name: "a non-destructive rename is accepted",
+			body: map[string]any{
+				"key": "platform_directive", "name": "Directive (revised)",
+				"reference_prefix": "EO-DIR", "reference_pattern": "EO-DIR-YYYY-NNN",
+			},
+			hasRecords: 1, wantStatus: fiber.StatusOK, wantUpdates: 1,
+		},
+		{
+			name: "the same prefix change with no records is allowed",
+			body: map[string]any{
+				"key": "platform_directive", "name": "Directive",
+				"reference_prefix": "EO-NEW", "reference_pattern": "EO-DIR-YYYY-NNN",
+			},
+			hasRecords: 0, wantStatus: fiber.StatusOK, wantUpdates: 1,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			copied := *before
+			types := &platformFakeTypeRepo{byID: &copied, all: []models.PlatformRecordType{*before}}
+			records := &platformFakeRecordRepo{listTotal: tc.hasRecords}
+			h := NewPlatformRecordTypeHandler(types, records)
+
+			app := fiber.New()
+			app.Use(platformTestActor(platformTestUser()))
+			app.Put("/platform-record-types/:id", h.Update)
+
+			raw, _ := json.Marshal(tc.body)
+			req := httptest.NewRequest("PUT", "/platform-record-types/"+typeID.String(), bytes.NewReader(raw))
+			req.Header.Set("Content-Type", "application/json")
+			resp, err := app.Test(req)
+			if err != nil {
+				t.Fatalf("app.Test: %v", err)
+			}
+			if resp.StatusCode != tc.wantStatus {
+				t.Errorf("status = %d, want %d", resp.StatusCode, tc.wantStatus)
+			}
+			if types.updateCalls != tc.wantUpdates {
+				t.Errorf("repository Update calls = %d, want %d", types.updateCalls, tc.wantUpdates)
+			}
+		})
+	}
+}
+
+// TestPlatformWiringUsesSLAConstructors reads cmd/server/main.go as TEXT. It is
+// deliberately crude: no unit test in this package notices when main.go is
+// rewired to a constructor that compiles, runs and silently does nothing —
+// NewPlatformRecordService and NewPlatformTransitionService both delegate with a nil
+// policy repository, so the SLA clocks never start and nothing fails.
+func TestPlatformWiringUsesSLAConstructors(t *testing.T) {
+	const mainPath = "../../cmd/server/main.go"
+	raw, err := os.ReadFile(mainPath)
+	if err != nil {
+		t.Fatalf("read %s: %v", mainPath, err)
+	}
+	src := string(raw)
+
+	for _, want := range []string{
+		"services.RegisterPlatformCapabilities()",
+		"repository.NewPlatformEscalationEventRepository(",
+		// Task C1's third Documenta client: its own config block, default off.
+		// The FULL call, including the nil Redis client: the HTTP client's
+		// Redis token and folder-cache keys carry no client identity, so
+		// passing redisClient here would serve Platform another client's token.
+		"storage.NewHTTPDocumentaClient(cfg.PlatformDocumenta, nil)",
+		"cfg.PlatformDocumenta.Enabled",
+		// Task C2 consumes that client: without this option the record
+		// service is built exactly as before and every Platform record is created
+		// folderless, which nothing else in the suite would notice. The
+		// workspace name is part of the pin because the client constructor
+		// ignores cfg.WorkspaceName — the per-call argument is the only way
+		// PLATFORM_DOCUMENTA_WORKSPACE_NAME reaches Documenta.
+		//
+		// It is built INSIDE the cfg.PlatformDocumenta.Enabled branch, and the stub
+		// client is not used for Platform at all: the stub invents
+		// "stub-folder-<uuid>", and persisting that would file every record of
+		// a disabled deployment — the default — under an id that resolves to
+		// nothing, and hide it from the only query that finds these records at
+		// all: documenta_folder_id = ''. There is no Platform backfill in this
+		// repository; that query and services.platformFolderFailureNote are the two
+		// handles a manual repair has.
+		// (the call itself is pinned whitespace-insensitively below, so a
+		// reformat of this statement does not fail the test)
+		"var platformFolderOption services.PlatformRecordOption",
+		// The boot guard, BOTH HALVES. Pinning only the check lets the
+		// log.Fatalf be downgraded to a log.Printf with the suite still
+		// green, and the deployment would then boot with a dead Documenta
+		// URL — exactly what the guard exists to prevent. A folder failure
+		// does not block a record, so nothing else would say so except the
+		// history of every record.
+		"services.PlatformCheckDocumentaBaseURL(cfg.PlatformDocumenta.BaseURL)",
+		`log.Fatalf("PLATFORM_DOCUMENTA_ENABLED=true but %v`,
+		"services.NewPlatformRecordServiceWithSLA(",
+		"services.NewPlatformActionExecutor(",
+		"services.NewPlatformTransitionServiceWithSLA(",
+		// Task A5's `close_parent` action — the client's "a Decision Record
+		// closes its study", "an Outgoing Reply closes its letter" — runs a
+		// transition on the PARENT through the transition service, which
+		// already holds the executor. The cycle is closed by this setter, and
+		// without the call the action fails on every record. Nothing else in
+		// the suite reads main.go, so this line is the only thing that would
+		// notice it going missing.
+		"platformActionExecutor.SetTransitions(platformTransitionService)",
+		"services.NewPlatformEscalationHandler(",
+		"services.NewPlatformTimerRouter(",
+		// The router's map must be KEYED on the exported constant the
+		// scheduler stamps onto the timer and the handler checks on receipt.
+		// A string literal here would route nothing and every SLA timer would
+		// take the retry-then-fail path.
+		"services.PlatformEscalationCapabilityKey:",
+		"services.NewPlatformTimerMonitor(",
+		"platformTimerMonitor.Start(",
+		// Constructing the handlers proves nothing if nothing mounts them.
+		// Without these two lines the routes do not exist, and the only thing
+		// that would notice is Go's unused-variable error.
+		"platformRecordHandler.RegisterRoutes(",
+		"platformRecordTypeHandler.RegisterRoutes(",
+	} {
+		if !strings.Contains(src, want) {
+			t.Errorf("cmd/server/main.go does not contain %q: the EO engine is constructed but unreachable", want)
+		}
+	}
+
+	for _, banned := range []string{
+		"services.NewPlatformRecordService(",
+		"services.NewPlatformTransitionService(",
+	} {
+		if strings.Contains(src, banned) {
+			t.Errorf("cmd/server/main.go contains %q: that constructor passes a nil policy repository, so SLA clocks never start", banned)
+		}
+	}
+
+	// Whitespace-insensitive pins, for statements that gofmt wraps. Matching
+	// the wrapped form pins the INDENTATION as much as the code: a correct
+	// one-line rewrite would fail, and the thing actually under test — which
+	// call is made with which argument — would be no better guarded. ALL
+	// whitespace is removed rather than collapsed to single spaces, because
+	// collapsing still encodes where the line breaks fall.
+	flat := strings.Join(strings.Fields(src), "")
+	for _, want := range []string{
+		// Task C2: the record service is given its folders, and they are
+		// built from the Platform block's own HTTP client. The workspace name is
+		// part of the pin because the client constructor ignores
+		// cfg.WorkspaceName — the per-call argument is the only way
+		// PLATFORM_DOCUMENTA_WORKSPACE_NAME reaches Documenta.
+		// The client itself is pinned above ("storage.NewHTTPDocumentaClient(cfg.PlatformDocumenta, nil)");
+		// here it is pinned that the folder option is built FROM IT. Task B1
+		// gave the same handle to the upload route, so the expression holds
+		// the variable rather than the constructor call — one client, one
+		// token, one workspace for both filing a folder and filling it.
+		// handlers.TestPlatformFileRoutesAreWiredInMain pins the assignment and
+		// that the disabled branch leaves it nil.
+		"services.PlatformWithDocumentaFolders(platformDocumentaClient,cfg.PlatformDocumenta.WorkspaceName)",
+		"escalationPolicyRepo,platformFolderOption)",
+	} {
+		if !strings.Contains(flat, want) {
+			t.Errorf("cmd/server/main.go does not contain %q (whitespace-insensitive): the EO engine is constructed but unreachable", want)
+		}
+	}
+
+	// The stub must not reach the Platform record path. StubDocumentaClient invents
+	// "stub-folder-<uuid>", and persisting that would file every record of a
+	// DISABLED deployment — the default, and what the pilot runs — under an
+	// id that resolves to nothing, and hide it from the only query that finds
+	// these records at all: documenta_folder_id = ''. There is no Platform backfill
+	// in this repository.
+	//
+	// Counting is what pins it. The positive pin above fixes what the ONE
+	// call is built from, but adding a SECOND call in the else branch —
+	// which is precisely the defect this replaced — satisfies every pin here
+	// and reinstates it. The stub is still legitimately used elsewhere in
+	// main.go (Goals, KPI), so the ban has to be on this call, not on the
+	// stub's name.
+	if n := strings.Count(src, "services.PlatformWithDocumentaFolders("); n != 1 {
+		t.Errorf("cmd/server/main.go calls services.PlatformWithDocumentaFolders %d times, want exactly 1: a second call outside the cfg.PlatformDocumenta.Enabled branch would file every record of a disabled deployment under a fabricated stub id", n)
+	}
+	// And the disabled branch does nothing but log. The WHOLE branch is
+	// extracted — from `} else {` to its closing brace — not just the part
+	// after its log line, or an assignment placed above that line would slip
+	// through.
+	_, afterDecl, found := strings.Cut(src, "var platformFolderOption services.PlatformRecordOption")
+	if !found {
+		t.Fatalf("cmd/server/main.go no longer declares platformFolderOption: the EO folder option must be nil unless EO Documenta is enabled")
+	}
+	_, elseBranch, found := strings.Cut(afterDecl, "\n\t} else {\n")
+	if !found {
+		t.Fatalf("cmd/server/main.go has no EO-Documenta-disabled branch")
+	}
+	elseBranch, _, found = strings.Cut(elseBranch, "\n\t}")
+	if !found {
+		t.Fatalf("cmd/server/main.go's EO-Documenta-disabled branch does not close")
+	}
+	if strings.Contains(elseBranch, "platformFolderOption") || strings.Contains(elseBranch, "DocumentaClient") {
+		t.Errorf("the EO-Documenta-disabled branch touches the folder option or a client:\n%s\nit must leave platformFolderOption nil, so records are created with an empty documenta_folder_id rather than a fabricated stub id", elseBranch)
+	}
+}
+
+// ── authorization ───────────────────────────────────────────────────────────
+
+// TestUpdatePlatformRecordHonoursVisibilityEvenWithARecordTypeID covers the gate
+// that was bypassable: the visibility check used to run only when the body
+// omitted record_type_id, so a caller who supplied the right one skipped it
+// entirely and could update a record GET would 404 for.
+func TestUpdatePlatformRecordHonoursVisibilityEvenWithARecordTypeID(t *testing.T) {
+	platformInitValidator(t)
+	hidden := &models.PlatformRecord{ID: uuid.New(), RecordTypeID: uuid.New(), Reference: "EO-DIR-2026-009"}
+
+	cases := []struct {
+		name string
+		body map[string]any
+	}{
+		{"with the correct record_type_id", map[string]any{
+			"record_type_id": hidden.RecordTypeID.String(),
+			"values":         map[string]any{"subject_en": "taken over"},
+		}},
+		{"with no record_type_id", map[string]any{
+			"values": map[string]any{"subject_en": "taken over"},
+		}},
+		{"with a wrong record_type_id", map[string]any{
+			"record_type_id": uuid.New().String(),
+			"values":         map[string]any{"subject_en": "taken over"},
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			// The record exists across the partitions, but the register
+			// returns nothing for this caller: it is restricted to a body
+			// they do not belong to.
+			repo := &platformFakeRecordRepo{anyByID: hidden, visibleRows: []models.PlatformRecord{}, visibleTotal: 0}
+			svc := &platformFakeRecordService{updated: hidden}
+			h := NewPlatformRecordHandler(svc, nil, repo, &platformFakeTypeRepo{})
+
+			app := fiber.New()
+			// NOT a super admin: row-level visibility is in play.
+			app.Use(platformTestActor(&models.User{ID: uuid.New()}))
+			app.Put("/platform-records/:id", h.Update)
+
+			raw, _ := json.Marshal(tc.body)
+			req := httptest.NewRequest("PUT", "/platform-records/"+hidden.ID.String(), bytes.NewReader(raw))
+			req.Header.Set("Content-Type", "application/json")
+			resp, err := app.Test(req)
+			if err != nil {
+				t.Fatalf("app.Test: %v", err)
+			}
+			if resp.StatusCode != fiber.StatusNotFound {
+				t.Errorf("status = %d, want 404", resp.StatusCode)
+			}
+			// A 404 that still called the service would mean the record was
+			// modified before the response was written.
+			if svc.updateCalls != 0 {
+				t.Errorf("service Update calls = %d, want 0", svc.updateCalls)
+			}
+		})
+	}
+}
+
+// TestUpdatePlatformRecordUsesTheStoredRecordType proves the composite key the
+// service is handed comes from the stored record, never from the request.
+func TestUpdatePlatformRecordUsesTheStoredRecordType(t *testing.T) {
+	platformInitValidator(t)
+	rec := &models.PlatformRecord{ID: uuid.New(), RecordTypeID: uuid.New(), Reference: "EO-DIR-2026-010"}
+	repo := &platformFakeRecordRepo{anyByID: rec}
+	svc := &platformFakeRecordService{updated: rec}
+	h := NewPlatformRecordHandler(svc, nil, repo, &platformFakeTypeRepo{})
+
+	app := fiber.New()
+	app.Use(platformTestActor(platformTestUser()))
+	app.Put("/platform-records/:id", h.Update)
+
+	raw, _ := json.Marshal(map[string]any{"values": map[string]any{"subject_en": "revised"}})
+	req := httptest.NewRequest("PUT", "/platform-records/"+rec.ID.String(), bytes.NewReader(raw))
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := app.Test(req)
+	if err != nil {
+		t.Fatalf("app.Test: %v", err)
+	}
+	if resp.StatusCode != fiber.StatusOK {
+		t.Fatalf("status = %d, want 200", resp.StatusCode)
+	}
+	if svc.updateCalls != 1 {
+		t.Errorf("service Update calls = %d, want 1", svc.updateCalls)
+	}
+}
+
+// TestPlatformChildrenAreVisibilityScoped covers the leak: the parent was checked
+// and then every child was returned raw from a repository method that takes no
+// actor. The children now come from the register's own scoped query.
+func TestPlatformChildrenAreVisibilityScoped(t *testing.T) {
+	platformInitValidator(t)
+	parent := &models.PlatformRecord{ID: uuid.New(), RecordTypeID: uuid.New(), Reference: "EO-DIR-2026-001"}
+	actor := &models.User{ID: uuid.New(), DepartmentID: &[]uuid.UUID{uuid.New()}[0]}
+	// Two children exist; the register returns only the one this caller may
+	// see. The other is restricted to a body they do not belong to.
+	visibleChild := models.PlatformRecord{ID: uuid.New(), RecordTypeID: parent.RecordTypeID, Reference: "EO-DIR-2026-001-A"}
+
+	repo := &platformFakeRecordRepo{
+		anyByID:      parent,
+		visibleRows:  []models.PlatformRecord{visibleChild},
+		visibleTotal: 1,
+	}
+	h := NewPlatformRecordHandler(&platformFakeRecordService{}, nil, repo, &platformFakeTypeRepo{})
+
+	app := fiber.New()
+	app.Use(platformTestActor(actor))
+	app.Get("/platform-records/:id/children", h.Children)
+
+	resp, err := app.Test(httptest.NewRequest("GET", "/platform-records/"+parent.ID.String()+"/children", nil))
+	if err != nil {
+		t.Fatalf("app.Test: %v", err)
+	}
+	if resp.StatusCode != fiber.StatusOK {
+		t.Fatalf("status = %d, want 200", resp.StatusCode)
+	}
+	var out struct {
+		Data       []models.PlatformRecord `json:"data"`
+		TotalItems int64             `json:"total_items"`
+		Limit      int               `json:"limit"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if len(out.Data) != 1 || out.Data[0].Reference != visibleChild.Reference {
+		t.Errorf("children = %v, want exactly the visible one", out.Data)
+	}
+	if out.Limit < 1 {
+		t.Errorf("limit = %d, want >= 1: PaginatedSuccessResponse divides by it", out.Limit)
+	}
+	// The unscoped repository method must not be reached at all.
+	if repo.childrenCalls != 0 {
+		t.Errorf("repository Children calls = %d, want 0: it applies no visibility", repo.childrenCalls)
+	}
+	// The LAST List call is the children query (the first was the parent's
+	// own visibility check).
+	if repo.listFilter == nil {
+		t.Fatal("the register was never queried for the children")
+	}
+	if repo.listFilter.ParentID == nil || *repo.listFilter.ParentID != parent.ID.String() {
+		t.Errorf("filter.ParentID = %v, want the parent in the path", repo.listFilter.ParentID)
+	}
+	// The three scope fields are what make visibility unforgeable; they must
+	// be filled on this path too.
+	if repo.listFilter.UserID != actor.ID {
+		t.Errorf("filter.UserID = %v, want the actor %v", repo.listFilter.UserID, actor.ID)
+	}
+	if repo.listFilter.IsAdmin {
+		t.Errorf("filter.IsAdmin = true, want false for a non-admin actor")
+	}
+	if len(repo.listFilter.VisibleToDepartmentIDs) != 1 || repo.listFilter.VisibleToDepartmentIDs[0] != *actor.DepartmentID {
+		t.Errorf("filter.VisibleToDepartmentIDs = %v, want the actor's body", repo.listFilter.VisibleToDepartmentIDs)
+	}
+}
+
+// TestPlatformChildrenRefuseAnInvisibleParent: the children of a record the caller
+// may not see are not theirs to enumerate.
+func TestPlatformChildrenRefuseAnInvisibleParent(t *testing.T) {
+	platformInitValidator(t)
+	parent := &models.PlatformRecord{ID: uuid.New(), RecordTypeID: uuid.New(), Reference: "EO-DIR-2026-002"}
+	repo := &platformFakeRecordRepo{anyByID: parent, visibleRows: []models.PlatformRecord{}, visibleTotal: 0}
+	h := NewPlatformRecordHandler(&platformFakeRecordService{}, nil, repo, &platformFakeTypeRepo{})
+
+	app := fiber.New()
+	app.Use(platformTestActor(&models.User{ID: uuid.New()}))
+	app.Get("/platform-records/:id/children", h.Children)
+
+	resp, err := app.Test(httptest.NewRequest("GET", "/platform-records/"+parent.ID.String()+"/children", nil))
+	if err != nil {
+		t.Fatalf("app.Test: %v", err)
+	}
+	if resp.StatusCode != fiber.StatusNotFound {
+		t.Errorf("status = %d, want 404", resp.StatusCode)
+	}
+	if repo.childrenCalls != 0 {
+		t.Errorf("repository Children calls = %d, want 0", repo.childrenCalls)
+	}
+}
+
+// ── links ───────────────────────────────────────────────────────────────────
+
+// platformAnyTypeJSON is the literal a link type's endpoint list carries to mean
+// "a record of any type" (services/platform_links.go).
+const platformAnyTypeJSON = `"any"`
+
+func platformLinkApp(t *testing.T, h *PlatformRecordHandler, actor *models.User) *fiber.App {
+	t.Helper()
+	app := fiber.New()
+	app.Use(platformTestActor(actor))
+	app.Post("/platform-records/:id/links", h.CreateLink)
+	return app
+}
+
+func platformPostLink(t *testing.T, app *fiber.App, fromID uuid.UUID, body map[string]any) (int, map[string]any) {
+	t.Helper()
+	raw, _ := json.Marshal(body)
+	req := httptest.NewRequest("POST", "/platform-records/"+fromID.String()+"/links", bytes.NewReader(raw))
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := app.Test(req)
+	if err != nil {
+		t.Fatalf("app.Test: %v", err)
+	}
+	var out map[string]any
+	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	return resp.StatusCode, out
+}
+
+func TestCreatePlatformRecordLinkEnforcesTheLinkTypeRules(t *testing.T) {
+	directiveType, taskType := uuid.New(), uuid.New()
+	from := &models.PlatformRecord{ID: uuid.New(), RecordTypeID: taskType, Reference: "EO-DIR-2026-001-A"}
+	to := &models.PlatformRecord{ID: uuid.New(), RecordTypeID: directiveType, Reference: "EO-DIR-2026-001"}
+
+	// parent_record: a task may point at a directive, at most once.
+	parentLink := func() *models.PlatformLinkType {
+		return &models.PlatformLinkType{
+			ID: uuid.New(), Key: "parent_record", Label: "Parent record",
+			SourceTypeIDs: []byte(`["` + taskType.String() + `"]`),
+			TargetTypeIDs: []byte(`["` + directiveType.String() + `"]`),
+			Cardinality:   models.PlatformCardinalityOne,
+		}
+	}
+
+	cases := []struct {
+		name        string
+		linkType    func() *models.PlatformLinkType
+		existing    []models.PlatformRecordLink
+		body        map[string]any
+		wantStatus  int
+		wantWritten int
+		wantErrKey  string
+	}{
+		{
+			name:     "a permitted pair is written",
+			linkType: parentLink,
+			body: map[string]any{
+				"to_record_id": to.ID.String(), "link_type_key": "parent_record",
+			},
+			wantStatus: fiber.StatusCreated, wantWritten: 1,
+		},
+		{
+			name: "an endpoint type the link type does not allow is refused",
+			linkType: func() *models.PlatformLinkType {
+				lt := parentLink()
+				// This link type accepts no task as a source.
+				lt.SourceTypeIDs = []byte(`["` + directiveType.String() + `"]`)
+				return lt
+			},
+			body: map[string]any{
+				"to_record_id": to.ID.String(), "link_type_key": "parent_record",
+			},
+			wantStatus: fiber.StatusBadRequest, wantWritten: 0, wantErrKey: "link_type_key",
+		},
+		{
+			name:     "a duplicate of an existing link is refused",
+			linkType: parentLink,
+			existing: []models.PlatformRecordLink{
+				{FromRecordID: from.ID, ToRecordID: to.ID, LinkTypeKey: "parent_record"},
+			},
+			body: map[string]any{
+				"to_record_id": to.ID.String(), "link_type_key": "parent_record",
+			},
+			wantStatus: fiber.StatusBadRequest, wantWritten: 0, wantErrKey: "link_type_key",
+		},
+		{
+			name:     "a second outgoing link breaks cardinality one",
+			linkType: parentLink,
+			existing: []models.PlatformRecordLink{
+				{FromRecordID: from.ID, ToRecordID: uuid.New(), LinkTypeKey: "parent_record"},
+			},
+			body: map[string]any{
+				"to_record_id": to.ID.String(), "link_type_key": "parent_record",
+			},
+			wantStatus: fiber.StatusBadRequest, wantWritten: 0, wantErrKey: "link_type_key",
+		},
+		{
+			name:     "a link type nobody configured is refused",
+			linkType: parentLink,
+			body: map[string]any{
+				"to_record_id": to.ID.String(), "link_type_key": "no_such_link",
+			},
+			wantStatus: fiber.StatusBadRequest, wantWritten: 0, wantErrKey: "link_type_key",
+		},
+		{
+			name:       "a missing target is a field error, not a 500",
+			linkType:   parentLink,
+			body:       map[string]any{"link_type_key": "parent_record"},
+			wantStatus: fiber.StatusBadRequest, wantWritten: 0, wantErrKey: "to_record_id",
+		},
+		{
+			name:       "a missing link type is a field error",
+			linkType:   parentLink,
+			body:       map[string]any{"to_record_id": to.ID.String()},
+			wantStatus: fiber.StatusBadRequest, wantWritten: 0, wantErrKey: "link_type_key",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			records := &platformFakeRecordRepo{
+				byID:      map[uuid.UUID]*models.PlatformRecord{from.ID: from, to.ID: to},
+				linksFrom: tc.existing,
+			}
+			types := &platformFakeTypeRepo{linkTypeByKey: tc.linkType()}
+			h := NewPlatformRecordHandler(&platformFakeRecordService{}, nil, records, types)
+
+			// A super admin: row-level visibility is covered separately, and
+			// this case is about the link type's own rules.
+			status, body := platformPostLink(t, platformLinkApp(t, h, platformTestUser()), from.ID, tc.body)
+
+			if status != tc.wantStatus {
+				t.Errorf("status = %d, want %d (body %v)", status, tc.wantStatus, body)
+			}
+			if len(records.createdLinks) != tc.wantWritten {
+				t.Errorf("links written = %d, want %d", len(records.createdLinks), tc.wantWritten)
+			}
+			if tc.wantErrKey != "" {
+				errs, _ := body["errors"].(map[string]any)
+				if _, ok := errs[tc.wantErrKey]; !ok {
+					t.Errorf("errors = %v, want a message under %q", body["errors"], tc.wantErrKey)
+				}
+				// BOTH KEYS: the per-field map a form needs, and the one
+				// line a client that is not that form can show. The Platform
+				// client renders `message || error`.
+				line, _ := body["error"].(string)
+				if !strings.Contains(line, tc.wantErrKey) {
+					t.Errorf("error = %q, want a human-readable line naming %q alongside the field map", line, tc.wantErrKey)
+				}
+			}
+			if tc.wantStatus == fiber.StatusCreated {
+				written := records.createdLinks[0]
+				if written.FromRecordID != from.ID || written.ToRecordID != to.ID {
+					t.Errorf("link endpoints = %s -> %s, want %s -> %s", written.FromRecordID, written.ToRecordID, from.ID, to.ID)
+				}
+				// Both endpoints carry their record type, because a foreign
+				// key into a partitioned table must name the partition key.
+				if written.FromRecordTypeID != from.RecordTypeID || written.ToRecordTypeID != to.RecordTypeID {
+					t.Errorf("link types = %s -> %s, want %s -> %s",
+						written.FromRecordTypeID, written.ToRecordTypeID, from.RecordTypeID, to.RecordTypeID)
+				}
+				if ok, _ := body["success"].(bool); !ok {
+					t.Errorf("success = %v, want true", body["success"])
+				}
+			}
+		})
+	}
+}
+
+// TestCreatePlatformRecordLinkChecksBothEndpointsForVisibility: CreateLink loads
+// both records through platformLoadRecord, so a caller who cannot see EITHER end
+// gets 404 and nothing is written. Seeing only one end is not enough to link
+// them — the link would otherwise reveal that the other record exists.
+func TestCreatePlatformRecordLinkChecksBothEndpointsForVisibility(t *testing.T) {
+	from := &models.PlatformRecord{ID: uuid.New(), RecordTypeID: uuid.New(), Reference: "EO-A"}
+	to := &models.PlatformRecord{ID: uuid.New(), RecordTypeID: uuid.New(), Reference: "EO-B"}
+	anyLink := &models.PlatformLinkType{
+		ID: uuid.New(), Key: "related", Label: "Related",
+		SourceTypeIDs: []byte("[" + platformAnyTypeJSON + "]"),
+		TargetTypeIDs: []byte("[" + platformAnyTypeJSON + "]"),
+		Cardinality:   models.PlatformCardinalityMany,
+	}
+
+	cases := []struct {
+		name    string
+		visible map[uuid.UUID]bool
+	}{
+		{"neither endpoint is visible", map[uuid.UUID]bool{}},
+		{"only the source is visible", map[uuid.UUID]bool{from.ID: true}},
+		{"only the target is visible", map[uuid.UUID]bool{to.ID: true}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			records := &platformFakeRecordRepo{
+				byID:       map[uuid.UUID]*models.PlatformRecord{from.ID: from, to.ID: to},
+				visibleIDs: tc.visible,
+			}
+			types := &platformFakeTypeRepo{linkTypeByKey: anyLink}
+			h := NewPlatformRecordHandler(&platformFakeRecordService{}, nil, records, types)
+
+			// NOT a super admin.
+			app := platformLinkApp(t, h, &models.User{ID: uuid.New()})
+			status, _ := platformPostLink(t, app, from.ID, map[string]any{
+				"to_record_id": to.ID.String(), "link_type_key": "related",
+			})
+			if status != fiber.StatusNotFound {
+				t.Errorf("status = %d, want 404", status)
+			}
+			if len(records.createdLinks) != 0 {
+				t.Errorf("links written = %d, want 0", len(records.createdLinks))
+			}
+		})
+	}
+
+	t.Run("both visible: the link is written", func(t *testing.T) {
+		records := &platformFakeRecordRepo{
+			byID:       map[uuid.UUID]*models.PlatformRecord{from.ID: from, to.ID: to},
+			visibleIDs: map[uuid.UUID]bool{from.ID: true, to.ID: true},
+		}
+		types := &platformFakeTypeRepo{linkTypeByKey: anyLink}
+		h := NewPlatformRecordHandler(&platformFakeRecordService{}, nil, records, types)
+
+		app := platformLinkApp(t, h, &models.User{ID: uuid.New()})
+		status, _ := platformPostLink(t, app, from.ID, map[string]any{
+			"to_record_id": to.ID.String(), "link_type_key": "related",
+		})
+		if status != fiber.StatusCreated {
+			t.Errorf("status = %d, want 201", status)
+		}
+		if len(records.createdLinks) != 1 {
+			t.Errorf("links written = %d, want 1", len(records.createdLinks))
+		}
+	})
+}
+
+// ── transitions ─────────────────────────────────────────────────────────────
+
+type platformFakeTransitionService struct {
+	services.PlatformTransitionService
+	available     []models.WorkflowTransition
+	availableErr  error
+	executed      *models.PlatformRecord
+	executeErr    error
+	executeCalls  int
+	seenTransitID uuid.UUID
+	seenInput     models.PlatformTransitionInput
+}
+
+func (f *platformFakeTransitionService) AvailableTransitions(_ context.Context, _ *models.PlatformRecord, _ *models.User) ([]models.WorkflowTransition, error) {
+	return f.available, f.availableErr
+}
+
+func (f *platformFakeTransitionService) Execute(_ context.Context, _ *models.PlatformRecord, transitionID uuid.UUID, _ *models.User, input models.PlatformTransitionInput) (*models.PlatformRecord, error) {
+	f.executeCalls++
+	f.seenTransitID = transitionID
+	f.seenInput = input
+	return f.executed, f.executeErr
+}
+
+func TestListPlatformAvailableTransitions(t *testing.T) {
+	rec := &models.PlatformRecord{ID: uuid.New(), RecordTypeID: uuid.New(), Reference: "EO-DIR-2026-001"}
+
+	t.Run("returns what the executor permits", func(t *testing.T) {
+		svc := &platformFakeTransitionService{available: []models.WorkflowTransition{
+			{ID: uuid.New(), Code: "submit"},
+			{ID: uuid.New(), Code: "reject"},
+		}}
+		records := &platformFakeRecordRepo{anyByID: rec}
+		h := NewPlatformRecordHandler(&platformFakeRecordService{}, svc, records, &platformFakeTypeRepo{})
+
+		app := fiber.New()
+		app.Use(platformTestActor(platformTestUser()))
+		app.Get("/platform-records/:id/transitions", h.AvailableTransitions)
+
+		resp, err := app.Test(httptest.NewRequest("GET", "/platform-records/"+rec.ID.String()+"/transitions", nil))
+		if err != nil {
+			t.Fatalf("app.Test: %v", err)
+		}
+		if resp.StatusCode != fiber.StatusOK {
+			t.Fatalf("status = %d, want 200", resp.StatusCode)
+		}
+		var out struct {
+			Success bool                        `json:"success"`
+			Data    []models.WorkflowTransition `json:"data"`
+		}
+		if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+			t.Fatalf("decode: %v", err)
+		}
+		if !out.Success || len(out.Data) != 2 {
+			t.Errorf("body = %+v, want the two permitted transitions", out)
+		}
+	})
+
+	t.Run("none permitted is an empty list, not null", func(t *testing.T) {
+		svc := &platformFakeTransitionService{available: nil}
+		records := &platformFakeRecordRepo{anyByID: rec}
+		h := NewPlatformRecordHandler(&platformFakeRecordService{}, svc, records, &platformFakeTypeRepo{})
+
+		app := fiber.New()
+		app.Use(platformTestActor(platformTestUser()))
+		app.Get("/platform-records/:id/transitions", h.AvailableTransitions)
+
+		resp, err := app.Test(httptest.NewRequest("GET", "/platform-records/"+rec.ID.String()+"/transitions", nil))
+		if err != nil {
+			t.Fatalf("app.Test: %v", err)
+		}
+		var out struct {
+			Data []models.WorkflowTransition `json:"data"`
+		}
+		if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+			t.Fatalf("decode: %v", err)
+		}
+		if out.Data == nil || len(out.Data) != 0 {
+			t.Errorf("data = %v, want an empty list", out.Data)
+		}
+	})
+
+	t.Run("a record the caller cannot see is 404 and the executor is not asked", func(t *testing.T) {
+		svc := &platformFakeTransitionService{}
+		records := &platformFakeRecordRepo{anyByID: rec, visibleIDs: map[uuid.UUID]bool{}}
+		h := NewPlatformRecordHandler(&platformFakeRecordService{}, svc, records, &platformFakeTypeRepo{})
+
+		app := fiber.New()
+		app.Use(platformTestActor(&models.User{ID: uuid.New()}))
+		app.Get("/platform-records/:id/transitions", h.AvailableTransitions)
+
+		resp, err := app.Test(httptest.NewRequest("GET", "/platform-records/"+rec.ID.String()+"/transitions", nil))
+		if err != nil {
+			t.Fatalf("app.Test: %v", err)
+		}
+		if resp.StatusCode != fiber.StatusNotFound {
+			t.Errorf("status = %d, want 404", resp.StatusCode)
+		}
+	})
+}
+
+// TestExecutePlatformTransitionMapsRefusalsToStatuses is the point of the explicit
+// switch in platformServiceError: a governance refusal must not read as a server
+// fault. Every one of these would be a 500 under a default-only mapping.
+func TestExecutePlatformTransitionMapsRefusalsToStatuses(t *testing.T) {
+	rec := &models.PlatformRecord{ID: uuid.New(), RecordTypeID: uuid.New(), Reference: "EO-DIR-2026-001"}
+	transitionID := uuid.New()
+
+	cases := []struct {
+		name       string
+		err        error
+		wantStatus int
+		wantErrKey string
+	}{
+		{"not permitted for this actor", services.ErrPlatformTransitionNotPermitted, fiber.StatusForbidden, ""},
+		{"not available from this state", services.ErrPlatformTransitionNotAvailable, fiber.StatusConflict, ""},
+		{"blocked by an open child", services.ErrPlatformTransitionBlocked, fiber.StatusConflict, ""},
+		{"the record went away", services.ErrPlatformRecordNotFound, fiber.StatusNotFound, ""},
+		{
+			"a requirement the actor did not satisfy",
+			&services.PlatformValidationError{Fields: map[string]string{"comment": "is required"}},
+			fiber.StatusBadRequest, "comment",
+		},
+		{
+			"a record type naming an unregistered capability",
+			fmt.Errorf("record type %q: %w %q", "platform_directive", services.ErrPlatformUnknownCapability, "ghost"),
+			fiber.StatusInternalServerError, "",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			svc := &platformFakeTransitionService{executeErr: tc.err}
+			records := &platformFakeRecordRepo{anyByID: rec}
+			h := NewPlatformRecordHandler(&platformFakeRecordService{}, svc, records, &platformFakeTypeRepo{})
+
+			app := fiber.New()
+			app.Use(platformTestActor(platformTestUser()))
+			app.Post("/platform-records/:id/transition", h.Transition)
+
+			raw, _ := json.Marshal(map[string]any{
+				"transition_id": transitionID.String(), "comment": "please proceed",
+			})
+			req := httptest.NewRequest("POST", "/platform-records/"+rec.ID.String()+"/transition", bytes.NewReader(raw))
+			req.Header.Set("Content-Type", "application/json")
+			resp, err := app.Test(req)
+			if err != nil {
+				t.Fatalf("app.Test: %v", err)
+			}
+			if resp.StatusCode != tc.wantStatus {
+				t.Errorf("status = %d, want %d", resp.StatusCode, tc.wantStatus)
+			}
+			if tc.wantErrKey != "" {
+				var out struct {
+					Errors map[string]string `json:"errors"`
+					Error  string            `json:"error"`
+				}
+				if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+					t.Fatalf("decode: %v", err)
+				}
+				if out.Errors[tc.wantErrKey] == "" {
+					t.Errorf("errors = %v, want a message under %q", out.Errors, tc.wantErrKey)
+				}
+				// A transition refused for a missing field value must be
+				// SHOWABLE. Every other refusal on this route answers
+				// through utils.ErrorResponse and carries `error`; this one
+				// carried only the map, and the Platform client reads
+				// `message || error`, so the user saw a generic failure for
+				// the one refusal they could actually act on. The pilot
+				// seeds at-state-required non-file fields, so it is reached.
+				if !strings.Contains(out.Error, tc.wantErrKey) {
+					t.Errorf("error = %q, want a human-readable line naming %q alongside the field map", out.Error, tc.wantErrKey)
+				}
+			}
+		})
+	}
+}
+
+func TestExecutePlatformTransitionHappyPathAndGuards(t *testing.T) {
+	rec := &models.PlatformRecord{ID: uuid.New(), RecordTypeID: uuid.New(), Reference: "EO-DIR-2026-001"}
+	transitionID := uuid.New()
+
+	t.Run("the executor is handed the transition and the actor's input", func(t *testing.T) {
+		svc := &platformFakeTransitionService{executed: rec}
+		records := &platformFakeRecordRepo{anyByID: rec}
+		h := NewPlatformRecordHandler(&platformFakeRecordService{}, svc, records, &platformFakeTypeRepo{})
+
+		app := fiber.New()
+		app.Use(platformTestActor(platformTestUser()))
+		app.Post("/platform-records/:id/transition", h.Transition)
+
+		raw, _ := json.Marshal(map[string]any{
+			"transition_id": transitionID.String(),
+			"comment":       "approved by the committee",
+			"values":        map[string]any{"decision": "approve"},
+		})
+		req := httptest.NewRequest("POST", "/platform-records/"+rec.ID.String()+"/transition", bytes.NewReader(raw))
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := app.Test(req)
+		if err != nil {
+			t.Fatalf("app.Test: %v", err)
+		}
+		if resp.StatusCode != fiber.StatusOK {
+			t.Fatalf("status = %d, want 200", resp.StatusCode)
+		}
+		if svc.seenTransitID != transitionID {
+			t.Errorf("transition id = %s, want %s", svc.seenTransitID, transitionID)
+		}
+		if svc.seenInput.Comment != "approved by the committee" {
+			t.Errorf("comment = %q, want it passed through", svc.seenInput.Comment)
+		}
+		if svc.seenInput.Values["decision"] != "approve" {
+			t.Errorf("values = %v, want the transition's field changes passed through", svc.seenInput.Values)
+		}
+	})
+
+	t.Run("no transition id is a field error and the executor is never called", func(t *testing.T) {
+		svc := &platformFakeTransitionService{executed: rec}
+		records := &platformFakeRecordRepo{anyByID: rec}
+		h := NewPlatformRecordHandler(&platformFakeRecordService{}, svc, records, &platformFakeTypeRepo{})
+
+		app := fiber.New()
+		app.Use(platformTestActor(platformTestUser()))
+		app.Post("/platform-records/:id/transition", h.Transition)
+
+		raw, _ := json.Marshal(map[string]any{"comment": "no transition named"})
+		req := httptest.NewRequest("POST", "/platform-records/"+rec.ID.String()+"/transition", bytes.NewReader(raw))
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := app.Test(req)
+		if err != nil {
+			t.Fatalf("app.Test: %v", err)
+		}
+		if resp.StatusCode != fiber.StatusBadRequest {
+			t.Errorf("status = %d, want 400", resp.StatusCode)
+		}
+		if svc.executeCalls != 0 {
+			t.Errorf("executor calls = %d, want 0", svc.executeCalls)
+		}
+	})
+
+	t.Run("a record the caller cannot see is 404 and nothing is executed", func(t *testing.T) {
+		svc := &platformFakeTransitionService{executed: rec}
+		records := &platformFakeRecordRepo{anyByID: rec, visibleIDs: map[uuid.UUID]bool{}}
+		h := NewPlatformRecordHandler(&platformFakeRecordService{}, svc, records, &platformFakeTypeRepo{})
+
+		app := fiber.New()
+		app.Use(platformTestActor(&models.User{ID: uuid.New()}))
+		app.Post("/platform-records/:id/transition", h.Transition)
+
+		raw, _ := json.Marshal(map[string]any{"transition_id": transitionID.String()})
+		req := httptest.NewRequest("POST", "/platform-records/"+rec.ID.String()+"/transition", bytes.NewReader(raw))
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := app.Test(req)
+		if err != nil {
+			t.Fatalf("app.Test: %v", err)
+		}
+		if resp.StatusCode != fiber.StatusNotFound {
+			t.Errorf("status = %d, want 404", resp.StatusCode)
+		}
+		if svc.executeCalls != 0 {
+			t.Errorf("executor calls = %d, want 0", svc.executeCalls)
+		}
+	})
+}
+
+// TestPlatformVisibilityProbeFailureIsNotAMissingRecord: a database failure on the
+// visibility probe must read as an outage, not as a deletion.
+func TestPlatformVisibilityProbeFailureIsNotAMissingRecord(t *testing.T) {
+	rec := &models.PlatformRecord{ID: uuid.New(), RecordTypeID: uuid.New(), Reference: "EO-DIR-2026-001"}
+	records := &platformFakeRecordRepo{anyByID: rec, listErr: errors.New("connection reset by peer")}
+	h := NewPlatformRecordHandler(&platformFakeRecordService{}, nil, records, &platformFakeTypeRepo{})
+
+	app := fiber.New()
+	app.Use(platformTestActor(&models.User{ID: uuid.New()})) // not an admin: the probe runs
+	app.Get("/platform-records/:id", h.Get)
+
+	resp, err := app.Test(httptest.NewRequest("GET", "/platform-records/"+rec.ID.String(), nil))
+	if err != nil {
+		t.Fatalf("app.Test: %v", err)
+	}
+	if resp.StatusCode != fiber.StatusInternalServerError {
+		t.Errorf("status = %d, want 500: a failed probe is an outage, not a missing record", resp.StatusCode)
+	}
+}
+
+// TestListPlatformRecordsRejectsAnUnknownSortKey: the allow-list refusal is the
+// caller's mistake. Without the sentinel branch it was a 500 plus an
+// "internal error" log line for somebody's typo.
+func TestListPlatformRecordsRejectsAnUnknownSortKey(t *testing.T) {
+	platformInitValidator(t)
+	records := &platformFakeRecordRepo{
+		listErr: fmt.Errorf("list eo records: %w sort_by %q", repository.ErrPlatformUnsupportedSort, "bogus"),
+	}
+	h := NewPlatformRecordHandler(&platformFakeRecordService{}, nil, records, &platformFakeTypeRepo{})
+
+	app := fiber.New()
+	app.Use(platformTestActor(platformTestUser()))
+	app.Get("/platform-records", h.List)
+
+	resp, err := app.Test(httptest.NewRequest("GET", "/platform-records?sort_by=bogus", nil))
+	if err != nil {
+		t.Fatalf("app.Test: %v", err)
+	}
+	if resp.StatusCode != fiber.StatusBadRequest {
+		t.Fatalf("status = %d, want 400", resp.StatusCode)
+	}
+	var out struct {
+		Success bool              `json:"success"`
+		Errors  map[string]string `json:"errors"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if out.Success {
+		t.Errorf("success = %v, want false", out.Success)
+	}
+	// The message names what the caller may ask for instead.
+	if msg := out.Errors["sort_by"]; msg == "" || !strings.Contains(msg, "created_at") {
+		t.Errorf("errors[sort_by] = %q, want it to name the allow-listed keys", msg)
+	}
+}
+
+// TestPlatformChildrenReportTheFullCountWhenTruncated is the Plan 3 fix wave's
+// IMPORTANT 4.
+//
+// Children goes through the paginated List, so a Directive with 30 Tasks
+// answers with the default page of 20. What makes that acceptable rather
+// than a silent truncation is the ENVELOPE: total_items says 30 and
+// total_pages says 2, so the client knows there is more and how to ask for
+// it. Returning a bare array — which is what this route would become under
+// an "it only has children, just send them" simplification — would drop
+// exactly that, and the caller could not tell 20 children from 20 of 30.
+//
+// Mutation that makes it fail: answer with utils.SuccessResponse and the
+// rows, or stop passing the repository's total through.
+func TestPlatformChildrenReportTheFullCountWhenTruncated(t *testing.T) {
+	platformInitValidator(t)
+	parent := &models.PlatformRecord{ID: uuid.New(), RecordTypeID: uuid.New(), Reference: "EO-DIR-2026-001"}
+
+	// One page's worth of rows out of a far larger set: what the repository
+	// returns when the register clamps to the default limit.
+	page := make([]models.PlatformRecord, platformDefaultPageLimit)
+	for i := range page {
+		page[i] = models.PlatformRecord{ID: uuid.New(), RecordTypeID: parent.RecordTypeID}
+	}
+	const children = 30
+	repo := &platformFakeRecordRepo{anyByID: parent, visibleRows: page, visibleTotal: children}
+	h := NewPlatformRecordHandler(&platformFakeRecordService{}, nil, repo, &platformFakeTypeRepo{})
+
+	app := fiber.New()
+	app.Use(platformTestActor(platformTestUser()))
+	app.Get("/platform-records/:id/children", h.Children)
+
+	resp, err := app.Test(httptest.NewRequest("GET", "/platform-records/"+parent.ID.String()+"/children", nil))
+	if err != nil {
+		t.Fatalf("app.Test: %v", err)
+	}
+	if resp.StatusCode != fiber.StatusOK {
+		t.Fatalf("status = %d, want 200", resp.StatusCode)
+	}
+	var out struct {
+		Data       []models.PlatformRecord `json:"data"`
+		Page       int               `json:"page"`
+		Limit      int               `json:"limit"`
+		TotalItems int64             `json:"total_items"`
+		TotalPages int               `json:"total_pages"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if len(out.Data) != platformDefaultPageLimit {
+		t.Errorf("len(data) = %d, want the default page of %d", len(out.Data), platformDefaultPageLimit)
+	}
+	if out.TotalItems != children {
+		t.Errorf("total_items = %d, want %d: without it a client cannot tell %d children from %d of %d", out.TotalItems, children, platformDefaultPageLimit, platformDefaultPageLimit, children)
+	}
+	if out.TotalPages != 2 {
+		t.Errorf("total_pages = %d, want 2", out.TotalPages)
+	}
+	if out.Page != 1 || out.Limit != platformDefaultPageLimit {
+		t.Errorf("page/limit = %d/%d, want 1/%d: the client needs both to ask for the rest", out.Page, out.Limit, platformDefaultPageLimit)
+	}
+}
+
+// ── blocked transitions: counted, never named, when the caller cannot see them ──
+
+type platformBlockedFixture struct {
+	app                  *fiber.App
+	rec                  *models.PlatformRecord
+	visible, hiddenChild models.PlatformRecord
+}
+
+func platformNewBlockedFixture(t *testing.T, svc *platformFakeTransitionService) *platformBlockedFixture {
+	t.Helper()
+	f := &platformBlockedFixture{
+		rec:         &models.PlatformRecord{ID: uuid.New(), RecordTypeID: uuid.New(), Reference: "IN-2026-0003"},
+		visible:     models.PlatformRecord{ID: uuid.New(), RecordTypeID: uuid.New(), Reference: "IN-2026-0003-R1"},
+		hiddenChild: models.PlatformRecord{ID: uuid.New(), RecordTypeID: uuid.New(), Reference: "IN-2026-0003-R2-SECRET"},
+	}
+	// The caller may open the parent and R1 only.
+	records := &platformFakeRecordRepo{anyByID: f.rec, visibleIDs: map[uuid.UUID]bool{f.rec.ID: true, f.visible.ID: true}}
+	f.app = platformMountBlocked(svc, records, &models.User{ID: uuid.New()})
+	return f
+}
+
+// platformMountBlocked wires the two transition routes over the register and caller
+// given. It is split out of platformNewBlockedFixture so a test can vary the
+// caller's permission codes and the register's answers — the two axes of
+// §7.11 — without a second copy of the fixture's request helpers.
+func platformMountBlocked(svc services.PlatformTransitionService, records repository.PlatformRecordRepository, user *models.User) *fiber.App {
+	h := NewPlatformRecordHandler(&platformFakeRecordService{}, svc, records, &platformFakeTypeRepo{})
+	app := fiber.New()
+	app.Use(platformTestActor(user))
+	app.Get("/platform-records/:id/transitions", h.AvailableTransitions)
+	app.Post("/platform-records/:id/transition", h.Transition)
+	return app
+}
+
+func (f *platformBlockedFixture) get(t *testing.T) (int, string) {
+	t.Helper()
+	resp, err := f.app.Test(httptest.NewRequest("GET", "/platform-records/"+f.rec.ID.String()+"/transitions", nil))
+	if err != nil {
+		t.Fatalf("app.Test: %v", err)
+	}
+	b, _ := io.ReadAll(resp.Body)
+	return resp.StatusCode, string(b)
+}
+
+func (f *platformBlockedFixture) post(t *testing.T) (int, string) {
+	t.Helper()
+	raw, _ := json.Marshal(map[string]any{"transition_id": uuid.New().String()})
+	req := httptest.NewRequest("POST", "/platform-records/"+f.rec.ID.String()+"/transition", bytes.NewReader(raw))
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := f.app.Test(req)
+	if err != nil {
+		t.Fatalf("app.Test: %v", err)
+	}
+	b, _ := io.ReadAll(resp.Body)
+	return resp.StatusCode, string(b)
+}
+
+func TestTransitionBlockedRefusalNamesTheBlockingRecords(t *testing.T) {
+	// Baseline: the sentence of a plain refusal, which must not change.
+	plain := platformNewBlockedFixture(t, &platformFakeTransitionService{executeErr: services.ErrPlatformTransitionBlocked})
+	_, plainBody := plain.post(t)
+	var plainOut struct {
+		Error string `json:"error"`
+	}
+	if err := json.Unmarshal([]byte(plainBody), &plainOut); err != nil || plainOut.Error == "" {
+		t.Fatalf("baseline body %q: %v", plainBody, err)
+	}
+
+	svc := &platformFakeTransitionService{}
+	f := platformNewBlockedFixture(t, svc)
+	svc.executeErr = &services.PlatformTransitionBlockedError{Code: "close", Blocked: []models.PlatformRecord{f.visible}}
+	status, body := f.post(t)
+	if status != fiber.StatusConflict {
+		t.Fatalf("status = %d, want 409", status)
+	}
+	var out struct {
+		Success bool     `json:"success"`
+		Error   string   `json:"error"`
+		Refs    []string `json:"blocking_references"`
+		Hidden  int      `json:"blocking_hidden_count"`
+	}
+	if err := json.Unmarshal([]byte(body), &out); err != nil {
+		t.Fatalf("decode %q: %v", body, err)
+	}
+	// Pin the bytes the Plan 5 frontend was verified against, not just the key.
+	const wantSentence = "An open child record blocks this transition"
+	if plainOut.Error != wantSentence {
+		t.Errorf("baseline sentence = %q, want %q", plainOut.Error, wantSentence)
+	}
+	if out.Error != wantSentence {
+		t.Errorf("refusal sentence = %q, want the literal %q", out.Error, wantSentence)
+	}
+	if out.Error != plainOut.Error {
+		t.Errorf("sentence changed: %q, was %q", out.Error, plainOut.Error)
+	}
+	if out.Success || len(out.Refs) != 1 || out.Refs[0] != f.visible.Reference || out.Hidden != 0 {
+		t.Errorf("body = %s, want the visible reference and no hidden count", body)
+	}
+}
+
+func TestBlockedReasonHidesInvisibleChildren(t *testing.T) {
+	svc := &platformFakeTransitionService{}
+	f := platformNewBlockedFixture(t, svc)
+	mixed := []models.PlatformRecord{f.visible, f.hiddenChild}
+	svc.executeErr = &services.PlatformTransitionBlockedError{Code: "close", Blocked: mixed}
+	svc.available = []models.WorkflowTransition{{ID: uuid.New(), Code: "close", Blocked: true, BlockedBy: mixed}}
+
+	t.Run("refusal: visible named, hidden counted, never named", func(t *testing.T) {
+		_, body := f.post(t)
+		if strings.Contains(body, f.hiddenChild.Reference) || strings.Contains(body, f.hiddenChild.ID.String()) {
+			t.Fatalf("the refusal leaks a child the caller cannot see: %s", body)
+		}
+		var out struct {
+			Refs   []string `json:"blocking_references"`
+			Hidden int      `json:"blocking_hidden_count"`
+		}
+		_ = json.Unmarshal([]byte(body), &out)
+		if len(out.Refs) != 1 || out.Refs[0] != f.visible.Reference || out.Hidden != 1 {
+			t.Errorf("body = %s, want [R1] and hidden 1", body)
+		}
+	})
+
+	t.Run("available transitions: same split, no leak", func(t *testing.T) {
+		status, body := f.get(t)
+		if status != fiber.StatusOK {
+			t.Fatalf("status = %d", status)
+		}
+		if strings.Contains(body, f.hiddenChild.Reference) || strings.Contains(body, f.hiddenChild.ID.String()) {
+			t.Fatalf("available transitions leak a hidden child: %s", body)
+		}
+		var out struct {
+			Data []struct {
+				Blocked bool     `json:"blocked"`
+				Refs    []string `json:"blocking_references"`
+				Hidden  int      `json:"blocking_hidden_count"`
+			} `json:"data"`
+		}
+		_ = json.Unmarshal([]byte(body), &out)
+		if len(out.Data) != 1 || !out.Data[0].Blocked || len(out.Data[0].Refs) != 1 || out.Data[0].Hidden != 1 {
+			t.Errorf("body = %s, want blocked, [R1], hidden 1", body)
+		}
+	})
+
+	t.Run("all hidden: a count only", func(t *testing.T) {
+		svc.executeErr = &services.PlatformTransitionBlockedError{Code: "close", Blocked: []models.PlatformRecord{f.hiddenChild}}
+		_, body := f.post(t)
+		if strings.Contains(body, f.hiddenChild.Reference) {
+			t.Fatalf("leak: %s", body)
+		}
+		var out struct {
+			Refs   []string `json:"blocking_references"`
+			Hidden int      `json:"blocking_hidden_count"`
+		}
+		_ = json.Unmarshal([]byte(body), &out)
+		if out.Refs == nil || len(out.Refs) != 0 || out.Hidden != 1 {
+			t.Errorf("body = %s, want [] and hidden 1", body)
+		}
+	})
+}
+
+// TestBlockedReasonProbesTheCompositeKey is the collision the probe's cache
+// must survive.
+//
+// An Platform record id is NOT unique: platform_records is partitioned by record_type_id,
+// Postgres requires the partition key in every unique constraint, so the
+// primary key is (id, record_type_id) and two records in two registers may
+// share an id — repository.TestPlatformRecordHistoryIsScopedToOneRecord builds that
+// pair deliberately. Two blockers of one parent can therefore collide, and a
+// cache keyed on the bare id would give them ONE visibility verdict: whichever
+// was probed first decides for both, so a concealed blocker gets NAMED (or a
+// visible one wrongly counted) depending on the order the service happened to
+// return them in. The order is the mutation's lever, so the test drives both.
+func TestBlockedReasonProbesTheCompositeKey(t *testing.T) {
+	shared := uuid.New() // the one id, in two registers
+	parent := &models.PlatformRecord{ID: uuid.New(), RecordTypeID: uuid.New(), Reference: "IN-2026-0003"}
+	seen := models.PlatformRecord{ID: shared, RecordTypeID: uuid.New(), Reference: "IN-2026-0003-R1"}
+	concealed := models.PlatformRecord{ID: shared, RecordTypeID: uuid.New(), Reference: "SEC-2026-0007-SECRET"}
+
+	// Visibility is decided on the COMPOSITE key, which is the only way to
+	// say "this id is visible in one register and not in the other".
+	records := &platformFakeRecordRepo{anyByID: parent, visibleKeys: map[platformFakeRecordKey]bool{
+		{ID: parent.ID, TypeID: parent.RecordTypeID}: true,
+		{ID: seen.ID, TypeID: seen.RecordTypeID}:     true,
+		// concealed is absent: §7.11 restricts it to another body.
+	}}
+
+	for _, order := range []struct {
+		name    string
+		blocked []models.PlatformRecord
+	}{
+		{"visible first", []models.PlatformRecord{seen, concealed}},
+		{"concealed first", []models.PlatformRecord{concealed, seen}},
+	} {
+		t.Run(order.name, func(t *testing.T) {
+			svc := &platformFakeTransitionService{
+				available: []models.WorkflowTransition{
+					{ID: uuid.New(), Code: "close", Blocked: true, BlockedBy: order.blocked},
+				},
+			}
+			f := &platformBlockedFixture{rec: parent}
+			f.app = platformMountBlocked(svc, records, &models.User{ID: uuid.New()})
+
+			status, body := f.get(t)
+			if status != fiber.StatusOK {
+				t.Fatalf("status = %d: %s", status, body)
+			}
+			if strings.Contains(body, concealed.Reference) {
+				t.Fatalf("the concealed blocker is NAMED — the probe's cache collided on the bare id: %s", body)
+			}
+			var out struct {
+				Data []struct {
+					Refs   []string `json:"blocking_references"`
+					Hidden int      `json:"blocking_hidden_count"`
+				} `json:"data"`
+			}
+			if err := json.Unmarshal([]byte(body), &out); err != nil {
+				t.Fatalf("decode %q: %v", body, err)
+			}
+			if len(out.Data) != 1 {
+				t.Fatalf("body = %s, want one transition", body)
+			}
+			if len(out.Data[0].Refs) != 1 || out.Data[0].Refs[0] != seen.Reference {
+				t.Errorf("blocking_references = %v, want only %q: the visible blocker must still be named",
+					out.Data[0].Refs, seen.Reference)
+			}
+			if out.Data[0].Hidden != 1 {
+				t.Errorf("blocking_hidden_count = %d, want 1: the concealed blocker is counted", out.Data[0].Hidden)
+			}
+		})
+	}
+}
+
+// TestBlockedReasonHidesABlockerInAnUnreadableRegister drives the PER-TYPE
+// axis of §7.11, which the body axis above does not reach.
+//
+// A caller can be entitled to every body a record belongs to and still hold no
+// eo:<type_key>:view code on the register it lives in. platformScopeFilter puts
+// those codes on every scoped read, including the single-record probe, and the
+// repository narrows the query to the types they grant view on. This asserts
+// the consequence at the route: a blocker in a register the caller cannot read
+// is COUNTED, never NAMED — exactly as one hidden by the body rule is.
+func TestBlockedReasonHidesABlockerInAnUnreadableRegister(t *testing.T) {
+	const (
+		parentKey    = "platform_incoming_correspondence"
+		readableKey  = "platform_task"
+		forbiddenKey = "platform_security_memo"
+	)
+	parent := &models.PlatformRecord{ID: uuid.New(), RecordTypeID: uuid.New(), Reference: "IN-2026-0003"}
+	readable := models.PlatformRecord{ID: uuid.New(), RecordTypeID: uuid.New(), Reference: "TSK-2026-0011"}
+	forbidden := models.PlatformRecord{ID: uuid.New(), RecordTypeID: uuid.New(), Reference: "SEC-2026-0007-SECRET"}
+
+	// EVERY record passes the body rule: all three ids are visible. The only
+	// thing that separates them is the caller's per-type view codes, so a
+	// route that ignored PermissionCodes would name all three.
+	records := &platformFakeRecordRepo{
+		anyByID: parent,
+		visibleIDs: map[uuid.UUID]bool{
+			parent.ID: true, readable.ID: true, forbidden.ID: true,
+		},
+		typeViewKeys: map[uuid.UUID]string{
+			parent.RecordTypeID:    parentKey,
+			readable.RecordTypeID:  readableKey,
+			forbidden.RecordTypeID: forbiddenKey,
+		},
+	}
+	// The caller reads the letter register and the task register, and holds
+	// nothing at all on the security-memo register.
+	user := &models.User{ID: uuid.New(), Roles: []models.Role{{Permissions: []models.Permission{
+		{Code: models.PlatformTypePermissionCode(parentKey, models.PlatformTypePermissionView), IsActive: true},
+		{Code: models.PlatformTypePermissionCode(readableKey, models.PlatformTypePermissionView), IsActive: true},
+	}}}}
+
+	blocked := []models.PlatformRecord{readable, forbidden}
+	svc := &platformFakeTransitionService{
+		available: []models.WorkflowTransition{
+			{ID: uuid.New(), Code: "close", Blocked: true, BlockedBy: blocked},
+		},
+		executeErr: &services.PlatformTransitionBlockedError{Code: "close", Blocked: blocked},
+	}
+	f := &platformBlockedFixture{rec: parent}
+	f.app = platformMountBlocked(svc, records, user)
+
+	for _, tc := range []struct {
+		name string
+		call func(*testing.T) (int, string)
+		want int
+	}{
+		{"available transitions", f.get, fiber.StatusOK},
+		{"the refusal", f.post, fiber.StatusConflict},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			status, body := tc.call(t)
+			if status != tc.want {
+				t.Fatalf("status = %d, want %d: %s", status, tc.want, body)
+			}
+			if strings.Contains(body, forbidden.Reference) || strings.Contains(body, forbidden.ID.String()) {
+				t.Fatalf("a blocker in a register the caller holds no view code on is NAMED: %s", body)
+			}
+			if !strings.Contains(body, readable.Reference) {
+				t.Errorf("the blocker the caller CAN read is missing, so the split proves nothing: %s", body)
+			}
+			if !strings.Contains(body, `"blocking_hidden_count":1`) {
+				t.Errorf("body = %s, want blocking_hidden_count 1", body)
+			}
+		})
+	}
+}

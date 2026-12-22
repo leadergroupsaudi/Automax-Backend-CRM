@@ -176,16 +176,16 @@ func Migrate(db *gorm.DB, cfg *config.Config) error {
 		&models.WebhookCallbackConfig{},
 		// MOMRA CRM outbound integration
 		&models.MOMRAStatusMapping{},
-		// EO platform models (parents before children). EORecord is NOT listed:
+		// Platform platform models (parents before children). PlatformRecord is NOT listed:
 		// it is created by raw SQL as a partitioned table, by
-		// migrations.MigrateEOPlatform below, which also creates eo_timers and
-		// eo_escalation_events.
-		&models.EORecordType{},
-		&models.EOFieldDef{},
-		&models.EOLinkType{},
-		&models.EOSeedStep{},
-		// Upload metadata for EO record files (who uploaded, name, type, size).
-		&models.EORecordFile{},
+		// migrations.MigratePlatformEngine below, which also creates platform_timers and
+		// platform_escalation_events.
+		&models.PlatformRecordType{},
+		&models.PlatformFieldDef{},
+		&models.PlatformLinkType{},
+		&models.PlatformSeedStep{},
+		// Upload metadata for Platform record files (who uploaded, name, type, size).
+		&models.PlatformRecordFile{},
 	)
 	if err != nil {
 		return fmt.Errorf("failed to run migrations: %w", err)
@@ -540,29 +540,29 @@ func Migrate(db *gorm.DB, cfg *config.Config) error {
 		log.Printf("Warning: notification_log incident index migration failed: %v", err)
 	}
 
-	// EO platform record storage: the LIST-partitioned eo_records table, its
-	// DEFAULT partition, eo_record_links and eo_record_history. Raw SQL because
-	// AutoMigrate cannot express partitioning, which is why models.EORecord is
+	// Platform platform record storage: the LIST-partitioned platform_records table, its
+	// DEFAULT partition, platform_record_links and platform_record_history. Raw SQL because
+	// AutoMigrate cannot express partitioning, which is why models.PlatformRecord is
 	// absent from the AutoMigrate list above. Idempotent on every boot.
 	//
-	// Its failure is RETURNED, not logged. MigrateEOPlatform is built to fail
+	// Its failure is RETURNED, not logged. MigratePlatformEngine is built to fail
 	// CLOSED: the relkind guard, assertPartitionKey and assertColumns all
 	// return errors precisely so production and this migration file cannot
 	// drift unnoticed. Downgrading them to a warning would boot the server
-	// anyway — EO routes registered, seed attempted — over a table whose shape
+	// anyway — Platform routes registered, seed attempted — over a table whose shape
 	// nothing has verified; the first record write would then fail at runtime,
 	// and in the relkind case the table has no composite primary key and no
 	// per-partition UNIQUE (record_type_id, reference), so reference
 	// uniqueness would be silently unenforced while startup looked clean.
 	// Migrate already returns an error on the AutoMigrate path above; this is
 	// the same contract.
-	if err := migrations.MigrateEOPlatform(db); err != nil {
+	if err := migrations.MigratePlatformEngine(db); err != nil {
 		return fmt.Errorf("EO platform migration: %w", err)
 	}
 
 	// permissions.code and permissions.name were uniquely indexed with no
-	// deleted_at predicate, so a retired EO record type's key could never be
-	// reused. CLOSED, like the EO platform migration: a live duplicate must stop
+	// deleted_at predicate, so a retired Platform record type's key could never be
+	// reused. CLOSED, like the Platform platform migration: a live duplicate must stop
 	// the boot, not be skipped with a warning over a schema nobody changed.
 	if err := migrations.MigratePermissionsPartialUniqueIndexes(db); err != nil {
 		return fmt.Errorf("permissions partial unique indexes: %w", err)
@@ -730,17 +730,17 @@ func slugifyCategoryCode(s string) string {
 	return out
 }
 
-// eoModulePermissions are the EO platform's MODULE-LEVEL permission codes:
+// platformModulePermissions are the Platform platform's MODULE-LEVEL permission codes:
 // the ones that gate the API surface. They are NOT the per-type codes
 // (eo:<type_key>:view|create|update) that spec §7.11's register filter and
-// route gate consult — those are written by seedEOPlatform for every concrete
-// record type, from models.EOTypePermissionsFor, and granted to
-// models.EOTypePermissionRoleCodes.
+// route gate consult — those are written by seedPlatformEngine for every concrete
+// record type, from models.PlatformTypePermissionsFor, and granted to
+// models.PlatformTypePermissionRoleCodes.
 //
 // Holding one of these and none of those is a real and reachable state, and
-// the one eoLogRolesWithNoTypeCodes reports on every boot: the module code
+// the one platformLogRolesWithNoTypeCodes reports on every boot: the module code
 // passes the route guard, the missing per-type code empties the register.
-var eoModulePermissions = []models.Permission{
+var platformModulePermissions = []models.Permission{
 	{Name: "EO View Records", Code: "eo:view", Module: "eo", Action: "view", ActionAr: "عرض", Description: "View executive-office records"},
 	{Name: "EO Create Records", Code: "eo:create", Module: "eo", Action: "create", ActionAr: "إنشاء", Description: "Create executive-office records"},
 	{Name: "EO Update Records", Code: "eo:update", Module: "eo", Action: "update", ActionAr: "تحديث", Description: "Update executive-office records"},
@@ -753,42 +753,42 @@ var eoModulePermissions = []models.Permission{
 	// that locates a record for update (it is not view-only, despite the
 	// code). It grants NO register: the per-type eo:<type_key>:view code is
 	// still required, and writing still needs the update codes. The code is
-	// seeded live and is not renamed. See models.EOPermissionViewAllBodies.
-	{Name: "EO Records of Every Classification", Code: models.EOPermissionViewAllClassifications, Module: "eo", Action: "records:view_all_classifications", ActionAr: "عرض السجلات بجميع درجات التصنيف", Description: "Sees executive-office records of every classification, Highly confidential included, inside the registers the holder already has a per-type code for (grants no register and no write ability)"},
-	{Name: "EO Records Across Bodies (Oversight)", Code: models.EOPermissionViewAllBodies, Module: "eo", Action: "records:view_all_bodies", ActionAr: "عرض السجلات عبر الجهات", Description: "Lifts the restriction to other bodies' executive-office records on every path that builds a record filter, including finding a record to update, inside the registers the holder already has a per-type code for (grants no register and no write ability)"},
+	// seeded live and is not renamed. See models.PlatformPermissionViewAllBodies.
+	{Name: "EO Records of Every Classification", Code: models.PlatformPermissionViewAllClassifications, Module: "eo", Action: "records:view_all_classifications", ActionAr: "عرض السجلات بجميع درجات التصنيف", Description: "Sees executive-office records of every classification, Highly confidential included, inside the registers the holder already has a per-type code for (grants no register and no write ability)"},
+	{Name: "EO Records Across Bodies (Oversight)", Code: models.PlatformPermissionViewAllBodies, Module: "eo", Action: "records:view_all_bodies", ActionAr: "عرض السجلات عبر الجهات", Description: "Lifts the restriction to other bodies' executive-office records on every path that builds a record filter, including finding a record to update, inside the registers the holder already has a per-type code for (grants no register and no write ability)"},
 }
 
-// eoSeededRole is one EO platform role as Seed creates it.
-type eoSeededRole struct {
+// platformSeededRole is one Platform platform role as Seed creates it.
+type platformSeededRole struct {
 	code, name, nameAr, desc, descAr string
 	perms                            []string
 }
 
-// eoParticipantPerms is the module-level grant the five PARTICIPANT roles
+// platformParticipantPerms is the module-level grant the five PARTICIPANT roles
 // share. Spec §7.11 names only admin and executive_office for the per-type
 // codes, so these five hold a module-level grant and no per-type code: they
-// reach every EO screen and see an empty register until an administrator
+// reach every Platform screen and see an empty register until an administrator
 // grants them eo:<type_key>:view. That is the client's decision and the seed
 // does not take it — it announces it, on every boot, through
-// eoLogRolesWithNoTypeCodes.
-var eoParticipantPerms = []string{"eo:view", "eo:update", "eo:transition"}
+// platformLogRolesWithNoTypeCodes.
+var platformParticipantPerms = []string{"eo:view", "eo:update", "eo:transition"}
 
-// eoSeededRoles is the EO platform's role table. Roles are data: created only
+// platformSeededRoles is the Platform platform's role table. Roles are data: created only
 // when absent, never touched afterwards, so a configured role keeps its
-// permissions. Only eo_admin and admin hold eo:types:manage;
+// permissions. Only platform_admin and admin hold eo:types:manage;
 // executive_office (the operators) holds the record permissions.
 //
-// It is a package var rather than a local so that TestEOBootReportNamesRoles-
+// It is a package var rather than a local so that TestPlatformBootReportNamesRoles-
 // WithNoPerTypeCodes can seed the REAL roles: a test that wrote its own copy
 // would keep passing after this table changed.
-var eoSeededRoles = []eoSeededRole{
+var platformSeededRoles = []platformSeededRole{
 	{"executive_office", "Executive Office", "المكتب التنفيذي", "Office staff who operate and transition executive-office records", "موظفو المكتب الذين يديرون السجلات وينقلونها بين المراحل", []string{"eo:view", "eo:create", "eo:update", "eo:delete", "eo:transition"}},
-	{"head_of_office", "Head of Office", "رئيس المكتب", "Oversees executive-office records", "يشرف على سجلات المكتب التنفيذي", eoParticipantPerms},
-	{"public_relations", "Public Relations", "العلاقات العامة", "Public relations participant in executive-office records", "مشارك من العلاقات العامة في سجلات المكتب التنفيذي", eoParticipantPerms},
-	{"protocol", "Protocol", "المراسم", "Protocol participant in executive-office records", "مشارك من المراسم في سجلات المكتب التنفيذي", eoParticipantPerms},
-	{"department_user", "Department User", "مستخدم الإدارة", "Department participant in executive-office records", "مشارك من الإدارة في سجلات المكتب التنفيذي", eoParticipantPerms},
-	{"escalation_manager", "Escalation Manager", "مدير التصعيد", "Handles escalated executive-office records", "يتعامل مع سجلات المكتب التنفيذي المصعّدة", eoParticipantPerms},
-	{"eo_admin", "EO Administrator", "مسؤول المكتب التنفيذي", "Administers executive-office record types", "يدير أنواع سجلات المكتب التنفيذي", []string{"eo:view", "eo:types:manage"}},
+	{"head_of_office", "Head of Office", "رئيس المكتب", "Oversees executive-office records", "يشرف على سجلات المكتب التنفيذي", platformParticipantPerms},
+	{"public_relations", "Public Relations", "العلاقات العامة", "Public relations participant in executive-office records", "مشارك من العلاقات العامة في سجلات المكتب التنفيذي", platformParticipantPerms},
+	{"protocol", "Protocol", "المراسم", "Protocol participant in executive-office records", "مشارك من المراسم في سجلات المكتب التنفيذي", platformParticipantPerms},
+	{"department_user", "Department User", "مستخدم الإدارة", "Department participant in executive-office records", "مشارك من الإدارة في سجلات المكتب التنفيذي", platformParticipantPerms},
+	{"escalation_manager", "Escalation Manager", "مدير التصعيد", "Handles escalated executive-office records", "يتعامل مع سجلات المكتب التنفيذي المصعّدة", platformParticipantPerms},
+	{"platform_admin", "EO Administrator", "مسؤول المكتب التنفيذي", "Administers executive-office record types", "يدير أنواع سجلات المكتب التنفيذي", []string{"eo:view", "eo:types:manage"}},
 }
 
 func Seed(db *gorm.DB, cfg *config.Config) error {
@@ -1023,11 +1023,11 @@ func Seed(db *gorm.DB, cfg *config.Config) error {
 		{Name: "View Only Department Users", Code: "users:view_department_only", Module: "users", Action: "view_department_only", ActionAr: "عرض القسم فقط", Description: "Restrict user view to own department"},
 	}
 
-	// The EO platform's MODULE-LEVEL permissions. They live in a package var
+	// The Platform platform's MODULE-LEVEL permissions. They live in a package var
 	// rather than inline so the boot-report test can seed the real ones; the
 	// per-type codes (eo:<type_key>:view|create|update) are a different set,
-	// written by seedEOPlatform from models.EOTypePermissionsFor.
-	permissions = append(permissions, eoModulePermissions...)
+	// written by seedPlatformEngine from models.PlatformTypePermissionsFor.
+	permissions = append(permissions, platformModulePermissions...)
 
 	if cfg.GoalManagement.Enabled {
 		permissions = append(permissions,
@@ -1138,11 +1138,11 @@ func Seed(db *gorm.DB, cfg *config.Config) error {
 		db.Model(&adminRole).Association("Permissions").Append(escalationLogPerms)
 	}
 
-	// Ensure the admin role has the EO platform permissions on existing databases.
-	var eoPerms []models.Permission
-	db.Where("module = ?", "eo").Find(&eoPerms)
-	if len(eoPerms) > 0 {
-		db.Model(&adminRole).Association("Permissions").Append(eoPerms)
+	// Ensure the admin role has the Platform platform permissions on existing databases.
+	var platformPerms []models.Permission
+	db.Where("module = ?", "eo").Find(&platformPerms)
+	if len(platformPerms) > 0 {
+		db.Model(&adminRole).Association("Permissions").Append(platformPerms)
 	}
 
 	// Remove department-scoping permissions from admin role on existing databases.
@@ -1298,14 +1298,14 @@ func Seed(db *gorm.DB, cfg *config.Config) error {
 		db.Model(&supervisorRole).Association("Permissions").Append(supervisorPerms)
 	}
 
-	for _, r := range eoSeededRoles {
-		var eoRole models.Role
-		if db.Where("code = ?", r.code).First(&eoRole).Error != gorm.ErrRecordNotFound {
+	for _, r := range platformSeededRoles {
+		var platformRole models.Role
+		if db.Where("code = ?", r.code).First(&platformRole).Error != gorm.ErrRecordNotFound {
 			continue
 		}
 		var rolePerms []models.Permission
 		db.Where("code IN ?", r.perms).Find(&rolePerms)
-		eoRole = models.Role{
+		platformRole = models.Role{
 			Name:          r.name,
 			NameAr:        r.nameAr,
 			Code:          r.code,
@@ -1315,29 +1315,29 @@ func Seed(db *gorm.DB, cfg *config.Config) error {
 			IsActive:      true,
 			Permissions:   rolePerms,
 		}
-		if err := db.Create(&eoRole).Error; err != nil {
+		if err := db.Create(&platformRole).Error; err != nil {
 			log.Printf("Failed to create role %s: %v", r.code, err)
 		}
 	}
 
-	// The EO platform's base configuration: the abstract base record type
+	// The Platform platform's base configuration: the abstract base record type
 	// with the field matrix's 17 inherited fields, the smoke types that
 	// exercise the engine, their link type and workflows, and the per-type
 	// permission codes of spec §7.11. It runs HERE, after the role block
 	// above, because the smoke workflows attach the executive_office role to
 	// their closing transition and the per-type codes are granted to admin and
-	// executive_office. Behind EO_PLATFORM: a deployment that has not bought
+	// executive_office. Behind PLATFORM_ENGINE: a deployment that has not bought
 	// the platform gets none of it. The TABLES are created on every boot
-	// regardless, by migrations.MigrateEOPlatform in Migrate.
-	seedEOPlatformWhenEnabled(db, cfg.EOPlatform.Enabled)
+	// regardless, by migrations.MigratePlatformEngine in Migrate.
+	seedPlatformEngineWhenEnabled(db, cfg.PlatformEngine.Enabled)
 
 	// The pilot configuration on top of it: removes Plan 1's smoke types and
 	// marks labels awaiting Arabic sign-off; later tasks add the Executive
 	// Office's real record types. After the platform seed, because it removes
 	// what that seed wrote. Same gate.
-	seedEOPilotWhenEnabled(db, cfg.EOPlatform.Enabled)
-	seedEOSupportRequestWhenEnabled(db, cfg.EOPlatform.Enabled)
-	seedEODirDrfWhenEnabled(db, cfg.EOPlatform.Enabled)
+	seedPlatformPilotWhenEnabled(db, cfg.PlatformEngine.Enabled)
+	seedPlatformSupportRequestWhenEnabled(db, cfg.PlatformEngine.Enabled)
+	seedPlatformDirDrfWhenEnabled(db, cfg.PlatformEngine.Enabled)
 
 	// KPI Owner and L1 Reviewer — global roles used by the KPI Workflow's
 	// Draft→Reviewed→Approved→Active→Closed lifecycle transitions

@@ -55,9 +55,9 @@ it silently, and the list is what §9's sign-off round works from. Editing
 `label_ar` does not clear it, correctly.
 
 **Discharged (Plan 3 Task C1).** The deliberate operation this entry asked for
-is built: `GET /api/v1/admin/eo-signoff` lists what is outstanding now (the
+is built: `GET /api/v1/admin/platform-signoff` lists what is outstanding now (the
 untranslated labels, and the unconfirmed workflow states and transitions),
-and `POST /api/v1/admin/eo-signoff/discharge` clears the markers on the rows
+and `POST /api/v1/admin/platform-signoff/discharge` clears the markers on the rows
 whose ids it is given — there is no clear-all — recording the caller and the
 ids in the action log in the same transaction. Both are behind
 `eo:types:manage`. What remains open is the CLIENT's list itself: the route

@@ -21,7 +21,7 @@ type EscalationGroup struct {
 	// Classifications supports multiple classifications per group.
 	Classifications []Classification `gorm:"many2many:escalation_group_classifications;" json:"classifications,omitempty"`
 
-	// RecordTypeIDs are the EO record types whose late records this group is also sent.
+	// RecordTypeIDs are the Platform record types whose late records this group is also sent.
 	RecordTypeIDs TextArray `gorm:"type:text[]" json:"record_type_ids"`
 
 	// How often to send: hourly, every_6_hours, every_12_hours, daily, weekly, bi_weekly, monthly

@@ -192,7 +192,7 @@ This is the shortest path to a pilot the client can be shown. Do it first.
 **Backend.** `documenta_folder_id` is written in exactly one place —
 `createRecordFolder` in `internal/services/eo_record_service.go` — at record
 creation. A record created while EO Documenta was off keeps an empty folder id
-**permanently**, and `POST /eo-records/:id/files` then refuses it with 409
+**permanently**, and `POST /platform-records/:id/files` then refuses it with 409
 ("has no Documenta folder") forever. Nothing backfills it.
 
 **Measured on staging today: 72 of 76 records are in this state.** The four that
@@ -221,7 +221,7 @@ and ends with a non-empty `documenta_folder_id`.
 
 ### D2 — Teach the demo script to upload, and to keep going
 
-**Backend, `scripts/eo-demo-data.py`.** Three corrections:
+**Backend, `scripts/platform-demo-data.py`.** Three corrections:
 
 1. **The docstring is false.** It claims every file field is
    `required_mode=never`. Three are `at_state`:
@@ -229,10 +229,10 @@ and ends with a non-empty `documenta_folder_id`.
    `eo_draft_decision_study.draft_file` and `eo_draft_decision_study.study_report`.
    That falsehood is why the script never learned to upload anything.
 2. **Add an upload step.** The contract, verified by live call on 2026-11-27:
-   `POST /eo-records/:id/files` → 201 with
+   `POST /platform-records/:id/files` → 201 with
    `{"documenta_file_id": "<canonical uuid>", "file_name", "file_size", "mime_type"}`.
    The id must then be written into the record field before the file can be
-   read back: `GET /eo-records/:id/files/:fileId` answers **404 before the id is
+   read back: `GET /platform-records/:id/files/:fileId` answers **404 before the id is
    saved into a field and 200 after**. That 404 is a deliberate guard — "a file
    can only be read through the record it is filed on" — not a bug. Upload mints
    the id; the record does not own the file until a field references it.
@@ -246,7 +246,7 @@ nothing in that failure points at a WAF. Do not remove it.
 
 ### D3 — Clear and re-seed staging
 
-**After D1 and D2.** There is **no DELETE route for eo-records** (405, and
+**After D1 and D2.** There is **no DELETE route for platform-records** (405, and
 deliberately so — a register is a statutory audit trail). So either re-seed onto
 a fresh database, or add a seed-reset operation gated on EO Administrator and
 clearly marked non-production.
@@ -378,7 +378,7 @@ Arabic wording has not been signed off by the client"* — **not** "missing". Th
 two populations overlap but are not the same. `eo_client_unconfirmed` carries the
 same meaning for 37 states and 27 transitions.
 
-`GET /api/v1/admin/eo-signoff` reports all of it; `POST .../discharge` clears
+`GET /api/v1/admin/platform-signoff` reports all of it; `POST .../discharge` clears
 markers **by id**, deliberately with no "clear all", because the marker means a
 human looked at that row. There is **no UI for it** — I checked the frontend;
 nothing references it. See F2.
@@ -469,7 +469,7 @@ upload, then update).
 transitions works and was proved by mutation: an unseen blocking child is
 **counted, never named**.
 
-But `GET /eo-records/:id` serves `values.referral_tree`, which names outstanding
+But `GET /platform-records/:id` serves `values.referral_tree`, which names outstanding
 branches **by reference and id**, including restricted ones — and it crosses the
 **per-type** gate as well as the body gate. A caller holding the letter register
 but not the Referral register (Public Relations, for example) reads branch ids,
@@ -630,8 +630,8 @@ category active.
 **F1 — consume `assigned_user_name`** and drop the `/admin/users` lookup from the
 record header. Pairs with U1; do them together.
 
-**F2 — a sign-off console.** `GET /api/v1/admin/eo-signoff` and
-`POST /api/v1/admin/eo-signoff/discharge` have **no UI**. Today an administrator
+**F2 — a sign-off console.** `GET /api/v1/admin/platform-signoff` and
+`POST /api/v1/admin/platform-signoff/discharge` have **no UI**. Today an administrator
 recording a client sign-off has to call the API by hand. A screen that lists the
 128 labels, 37 states and 27 transitions, lets a reviewer tick rows and posts
 their ids, turns §7's list into a workflow. Note the endpoint does **not** see
@@ -639,7 +639,7 @@ the 46 dropdown options (U3) — either teach it to, or say so on the screen.
 
 **F3 — linking an existing record as a child.** Today the only way to make a
 child is `EoAddChildLink` → the create form with `?parent=&link=`. That is
-deliberate: **`POST /eo-records/:id/links` writes a relationship that does not
+deliberate: **`POST /platform-records/:id/links` writes a relationship that does not
 block closure.** Because `loadBlockingInputs` early-returns when the children
 list is empty, and `Children` selects on `parent_record_id` alone, a Task
 attached that way leaves its Directive free to close with the Task still open —

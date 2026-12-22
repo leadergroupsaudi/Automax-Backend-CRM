@@ -173,7 +173,7 @@ func (s *callRecordingAuditService) List(ctx context.Context, filter *models.Cal
 
 // userDisplayName renders a user as a line of text. The RULE lives in
 // models.PersonDisplayName, where a caller holding only the name columns — the
-// EO history read, which selects five columns from `users` — reaches the same
+// Platform history read, which selects five columns from `users` — reaches the same
 // one instead of writing a second copy beside it.
 func userDisplayName(u *models.User) string {
 	return models.PersonDisplayName(u.FirstName, u.MiddleName, u.LastName, u.Username)

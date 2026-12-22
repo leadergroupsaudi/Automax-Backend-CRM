@@ -161,7 +161,7 @@ Ends exactly at the baseline it started at: 48 records, 12 types, 8 link types,
 127 live field definitions, 179 live permissions, 0 orphan grants,
 `eo_task.evidence` at `required_mode = never` with
 `required_at_state_ids = ["c855a57a-2409-4f80-be35-e59f13fcb18f"]`. Recreate on
-a fresh database with `backend/scripts/eo-demo-data.py`.
+a fresh database with `backend/scripts/platform-demo-data.py`.
 
 Two residues, both disclosed: `f3review.viewer@automax.com` exists, inactive,
 with `Executive Office` only — a reviewer created it to drive a real 403, and

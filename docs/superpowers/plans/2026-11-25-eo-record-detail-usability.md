@@ -62,7 +62,7 @@ Five things the spec implies, exercised by no happy path, most likely to bite fi
 
 `eo_record_history` holds **113 rows covering all 48 seeded records**, written on create (`eo_record_service.go:938/953/1163`) and on every transition (`eo_transition_service.go:446`). There is no route that serves them.
 
-- [ ] **Step 1: Write the failing test** `TestGetEORecordHistoryRequiresViewCodes` — `GET /eo-records/:id/history` needs `eo:view` **and** the type's view code, and a denial is **403**.
+- [ ] **Step 1: Write the failing test** `TestGetEORecordHistoryRequiresViewCodes` — `GET /platform-records/:id/history` needs `eo:view` **and** the type's view code, and a denial is **403**.
 - [ ] **Step 2: Write `TestGetEORecordHistoryIsPagedNewestFirst`** — newest first, paged, with a total the client can use.
 - [ ] **Step 3: Run both; expect FAIL** (no route).
 - [ ] **Step 4: Implement the route and the repository query.** Follow the register's existing paging shape rather than inventing one.

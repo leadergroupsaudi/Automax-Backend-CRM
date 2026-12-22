@@ -13,10 +13,10 @@ import (
 	"github.com/google/uuid"
 )
 
-// SetEORecords lets the group job send late EO records and move them up the ladder.
-func (s *EscalationGroupService) SetEORecords(records repository.EORecordRepository, types repository.EORecordTypeRepository, departments repository.DepartmentRepository) {
-	s.eoRecords = records
-	s.eoTypes = types
+// SetPlatformRecords lets the group job send late Platform records and move them up the ladder.
+func (s *EscalationGroupService) SetPlatformRecords(records repository.PlatformRecordRepository, types repository.PlatformRecordTypeRepository, departments repository.DepartmentRepository) {
+	s.platformRecords = records
+	s.platformTypes = types
 	s.departments = departments
 }
 
@@ -32,8 +32,8 @@ func (s *EscalationGroupService) checkRecordTypes(ctx context.Context, ids []str
 			continue
 		}
 		seen[id] = true
-		if s.eoTypes != nil {
-			t, err := s.eoTypes.GetByID(ctx, id)
+		if s.platformTypes != nil {
+			t, err := s.platformTypes.GetByID(ctx, id)
 			if err != nil {
 				return nil, err
 			}
@@ -50,7 +50,7 @@ func (s *EscalationGroupService) checkRecordTypes(ctx context.Context, ids []str
 // they can open in the app. It returns true when it had late records to send, sent or not,
 // so a failing mail server does not make the group fire again on every tick (same as incidents).
 func (s *EscalationGroupService) sendLateRecords(ctx context.Context, group models.EscalationGroup, recipients []models.User) bool {
-	if len(group.RecordTypeIDs) == 0 || s.eoRecords == nil {
+	if len(group.RecordTypeIDs) == 0 || s.platformRecords == nil {
 		return false
 	}
 	if group.Channel == "sms" {
@@ -70,7 +70,7 @@ func (s *EscalationGroupService) sendLateRecords(ctx context.Context, group mode
 		if err != nil || user == nil || user.Email == "" {
 			continue
 		}
-		f := models.EORecordFilter{
+		f := models.PlatformRecordFilter{
 			RecordTypeID:  []string(group.RecordTypeIDs),
 			TrackerStatus: []string{"overdue"},
 			SortBy:        "due_date",
@@ -78,8 +78,8 @@ func (s *EscalationGroupService) sendLateRecords(ctx context.Context, group mode
 			Page:          1,
 			Limit:         s.cfg.LateRecordsLimit,
 		}
-		eoScopeToUser(&f, user)
-		rows, total, err := s.eoRecords.List(ctx, &f)
+		platformScopeToUser(&f, user)
+		rows, total, err := s.platformRecords.List(ctx, &f)
 		if err != nil {
 			log.Printf("[EscalationGroupService] Group '%s' — late records for %s: %v", group.Name, user.Email, err)
 			continue
@@ -93,7 +93,7 @@ func (s *EscalationGroupService) sendLateRecords(ctx context.Context, group mode
 		if from == nil {
 			from = &user.ID
 		}
-		subject, body := eoLateRecordsEmail(group.Language, user.FirstName, rows, total, s.frontendURL)
+		subject, body := platformLateRecordsEmail(group.Language, user.FirstName, rows, total, s.frontendURL)
 		if _, err := s.notificationService.SendNotification(ctx, "email", nil, group.Language, []string{user.Email}, nil, nil, subject, body, nil, nil, from, nil); err != nil {
 			log.Printf("[EscalationGroupService] Group '%s' — late records email failed: %v", group.Name, err)
 			continue
@@ -103,9 +103,9 @@ func (s *EscalationGroupService) sendLateRecords(ctx context.Context, group mode
 	return tried
 }
 
-// eoScopeToUser is the same as eoScopeFilter in the handlers, so the email only lists
+// platformScopeToUser is the same as platformScopeFilter in the handlers, so the email only lists
 // records the user could open in the app.
-func eoScopeToUser(f *models.EORecordFilter, user *models.User) {
+func platformScopeToUser(f *models.PlatformRecordFilter, user *models.User) {
 	f.UserID = user.ID
 	f.IsAdmin = user.IsSuperAdmin
 	seen := map[uuid.UUID]bool{}
@@ -124,19 +124,19 @@ func eoScopeToUser(f *models.EORecordFilter, user *models.User) {
 	}
 	f.VisibleToDepartmentIDs = bodies
 	f.PermissionCodes = user.PermissionCodes()
-	f.ViewAllBodies = models.EOCanViewAllBodies(f.PermissionCodes)
-	f.ViewAllClassifications = models.EOCanViewAllClassifications(f.PermissionCodes)
+	f.ViewAllBodies = models.PlatformCanViewAllBodies(f.PermissionCodes)
+	f.ViewAllClassifications = models.PlatformCanViewAllClassifications(f.PermissionCodes)
 	f.RecordID = nil
 }
 
-func eoDaysLate(due *time.Time) int {
+func platformDaysLate(due *time.Time) int {
 	if due == nil {
 		return 0
 	}
-	return int(eoSLANow().Sub(*due).Hours() / 24)
+	return int(platformSLANow().Sub(*due).Hours() / 24)
 }
 
-func eoLateRecordsEmail(lang, firstName string, rows []models.EORecord, total int64, frontendURL string) (subject, body string) {
+func platformLateRecordsEmail(lang, firstName string, rows []models.PlatformRecord, total int64, frontendURL string) (subject, body string) {
 	link := strings.TrimRight(frontendURL, "/") + "/eo/executive-tracker"
 	var b strings.Builder
 	if lang == "ar" {
@@ -145,7 +145,7 @@ func eoLateRecordsEmail(lang, firstName string, rows []models.EORecord, total in
 		fmt.Fprintf(&b, "<p>مرحباً %s،</p><p>السجلات التالية تجاوزت تاريخ الاستحقاق ولم تُغلق بعد:</p><ol>", html.EscapeString(firstName))
 		for _, r := range rows {
 			fmt.Fprintf(&b, "<li>%s - %s - تاريخ الاستحقاق %s (متأخر %d يوم)</li>",
-				html.EscapeString(r.Reference), html.EscapeString(eoSubjectAr(&r)), eoDay(r.DueDate), eoDaysLate(r.DueDate))
+				html.EscapeString(r.Reference), html.EscapeString(platformSubjectAr(&r)), platformDay(r.DueDate), platformDaysLate(r.DueDate))
 		}
 		b.WriteString("</ol>")
 		if more := total - int64(len(rows)); more > 0 {
@@ -160,7 +160,7 @@ func eoLateRecordsEmail(lang, firstName string, rows []models.EORecord, total in
 	fmt.Fprintf(&b, "<p>Hello %s,</p><p>These records are past their due date and still open:</p><ol>", html.EscapeString(firstName))
 	for _, r := range rows {
 		fmt.Fprintf(&b, "<li>%s - %s - due %s (%d day(s) late)</li>",
-			html.EscapeString(r.Reference), html.EscapeString(eoSubjectEn(&r)), eoDay(r.DueDate), eoDaysLate(r.DueDate))
+			html.EscapeString(r.Reference), html.EscapeString(platformSubjectEn(&r)), platformDay(r.DueDate), platformDaysLate(r.DueDate))
 	}
 	b.WriteString("</ol>")
 	if more := total - int64(len(rows)); more > 0 {
@@ -174,16 +174,16 @@ func eoLateRecordsEmail(lang, firstName string, rows []models.EORecord, total in
 // The days come from ESCALATION_LADDER_DAYS_LATE, by default 3 days late to Executive Office,
 // 7 to HE Secretaries and 14 to H.E.
 func (s *EscalationGroupService) moveLateRecordsUp(ctx context.Context, group models.EscalationGroup) {
-	if len(group.RecordTypeIDs) == 0 || s.eoRecords == nil || s.departments == nil {
+	if len(group.RecordTypeIDs) == 0 || s.platformRecords == nil || s.departments == nil {
 		return
 	}
 	days := s.cfg.LadderDaysLate
-	if len(days) != len(models.EOLadderDepartmentCodes) {
-		log.Printf("[EscalationGroupService] Group '%s' — ESCALATION_LADDER_DAYS_LATE needs %d values, got %v, late records are not moved.", group.Name, len(models.EOLadderDepartmentCodes), days)
+	if len(days) != len(models.PlatformLadderDepartmentCodes) {
+		log.Printf("[EscalationGroupService] Group '%s' — ESCALATION_LADDER_DAYS_LATE needs %d values, got %v, late records are not moved.", group.Name, len(models.PlatformLadderDepartmentCodes), days)
 		return
 	}
-	ladder := make([]*models.Department, len(models.EOLadderDepartmentCodes))
-	for i, code := range models.EOLadderDepartmentCodes {
+	ladder := make([]*models.Department, len(models.PlatformLadderDepartmentCodes))
+	for i, code := range models.PlatformLadderDepartmentCodes {
 		d, err := s.departments.FindByCode(ctx, code)
 		if err != nil || d == nil {
 			log.Printf("[EscalationGroupService] Group '%s' — ladder unit %q not found, late records are not moved: %v", group.Name, code, err)
@@ -194,7 +194,7 @@ func (s *EscalationGroupService) moveLateRecordsUp(ctx context.Context, group mo
 
 	seen := 0
 	for page := 1; ; page++ {
-		f := models.EORecordFilter{
+		f := models.PlatformRecordFilter{
 			RecordTypeID:  []string(group.RecordTypeIDs),
 			TrackerStatus: []string{"overdue"},
 			IsAdmin:       true,
@@ -203,7 +203,7 @@ func (s *EscalationGroupService) moveLateRecordsUp(ctx context.Context, group mo
 			Page:          page,
 			Limit:         s.cfg.LateRecordsLimit,
 		}
-		rows, total, err := s.eoRecords.List(ctx, &f)
+		rows, total, err := s.platformRecords.List(ctx, &f)
 		if err != nil {
 			log.Printf("[EscalationGroupService] Group '%s' — late records for the ladder: %v", group.Name, err)
 			return
@@ -221,8 +221,8 @@ func (s *EscalationGroupService) moveLateRecordsUp(ctx context.Context, group mo
 	}
 }
 
-func (s *EscalationGroupService) moveUp(ctx context.Context, rec models.EORecord, ladder []*models.Department, ladderDays []int) error {
-	days := eoDaysLate(rec.DueDate)
+func (s *EscalationGroupService) moveUp(ctx context.Context, rec models.PlatformRecord, ladder []*models.Department, ladderDays []int) error {
+	days := platformDaysLate(rec.DueDate)
 	step := -1
 	for i, d := range ladderDays {
 		if days >= d {
@@ -236,7 +236,7 @@ func (s *EscalationGroupService) moveUp(ctx context.Context, rec models.EORecord
 	// the record's department is assigned_body when it has one, like on the tracker
 	bodyKey := ""
 	current := rec.OwningBodyID
-	if id := eoNoticeID(eoDecodeValues(rec.Values)["assigned_body"]); id != nil {
+	if id := platformNoticeID(platformDecodeValues(rec.Values)["assigned_body"]); id != nil {
 		bodyKey = "assigned_body"
 		current = id
 	}
@@ -251,11 +251,11 @@ func (s *EscalationGroupService) moveUp(ctx context.Context, rec models.EORecord
 
 	to := ladder[step]
 	if bodyKey != "" {
-		if err := s.eoRecords.UpdateValues(ctx, rec.ID, rec.RecordTypeID, map[string]any{bodyKey: to.ID.String()}); err != nil {
+		if err := s.platformRecords.UpdateValues(ctx, rec.ID, rec.RecordTypeID, map[string]any{bodyKey: to.ID.String()}); err != nil {
 			return err
 		}
 	} else {
-		err := s.eoRecords.Transaction(ctx, func(r repository.EORecordRepository, _ repository.EORecordTypeRepository, _ repository.EOTimerRepository) error {
+		err := s.platformRecords.Transaction(ctx, func(r repository.PlatformRecordRepository, _ repository.PlatformRecordTypeRepository, _ repository.PlatformTimerRepository) error {
 			fresh, err := r.LockForUpdate(ctx, rec.ID, rec.RecordTypeID)
 			if err != nil || fresh == nil {
 				return err
@@ -272,7 +272,7 @@ func (s *EscalationGroupService) moveUp(ctx context.Context, rec models.EORecord
 	if d, err := s.departments.FindByID(ctx, *current); err == nil && d != nil {
 		fromName = d.Name
 	}
-	return s.eoRecords.CreateHistory(ctx, &models.EORecordHistory{
+	return s.platformRecords.CreateHistory(ctx, &models.PlatformRecordHistory{
 		ID:             uuid.New(),
 		RecordID:       rec.ID,
 		RecordTypeID:   rec.RecordTypeID,

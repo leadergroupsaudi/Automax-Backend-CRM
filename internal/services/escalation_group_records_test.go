@@ -14,59 +14,59 @@ import (
 	"github.com/automax/backend/internal/repository"
 )
 
-type eoLadderRecords struct {
-	repository.EORecordRepository
+type platformLadderRecords struct {
+	repository.PlatformRecordRepository
 	values  map[string]any
-	updated *models.EORecord
-	history []models.EORecordHistory
+	updated *models.PlatformRecord
+	history []models.PlatformRecordHistory
 }
 
-func (f *eoLadderRecords) UpdateValues(_ context.Context, _, _ uuid.UUID, v map[string]any) error {
+func (f *platformLadderRecords) UpdateValues(_ context.Context, _, _ uuid.UUID, v map[string]any) error {
 	f.values = v
 	return nil
 }
 
-func (f *eoLadderRecords) Transaction(_ context.Context, fn func(repository.EORecordRepository, repository.EORecordTypeRepository, repository.EOTimerRepository) error) error {
+func (f *platformLadderRecords) Transaction(_ context.Context, fn func(repository.PlatformRecordRepository, repository.PlatformRecordTypeRepository, repository.PlatformTimerRepository) error) error {
 	return fn(f, nil, nil)
 }
 
-func (f *eoLadderRecords) LockForUpdate(_ context.Context, id, typeID uuid.UUID) (*models.EORecord, error) {
-	return &models.EORecord{ID: id, RecordTypeID: typeID}, nil
+func (f *platformLadderRecords) LockForUpdate(_ context.Context, id, typeID uuid.UUID) (*models.PlatformRecord, error) {
+	return &models.PlatformRecord{ID: id, RecordTypeID: typeID}, nil
 }
 
-func (f *eoLadderRecords) Update(_ context.Context, rec *models.EORecord) error {
+func (f *platformLadderRecords) Update(_ context.Context, rec *models.PlatformRecord) error {
 	f.updated = rec
 	return nil
 }
 
-func (f *eoLadderRecords) CreateHistory(_ context.Context, h *models.EORecordHistory) error {
+func (f *platformLadderRecords) CreateHistory(_ context.Context, h *models.PlatformRecordHistory) error {
 	f.history = append(f.history, *h)
 	return nil
 }
 
-type eoLadderDepts struct {
+type platformLadderDepts struct {
 	repository.DepartmentRepository
 	byID map[uuid.UUID]*models.Department
 }
 
-func (f *eoLadderDepts) FindByID(_ context.Context, id uuid.UUID) (*models.Department, error) {
+func (f *platformLadderDepts) FindByID(_ context.Context, id uuid.UUID) (*models.Department, error) {
 	return f.byID[id], nil
 }
 
-type eoLadderTypes struct {
-	repository.EORecordTypeRepository
+type platformLadderTypes struct {
+	repository.PlatformRecordTypeRepository
 	known map[uuid.UUID]bool
 }
 
-func (f *eoLadderTypes) GetByID(_ context.Context, id uuid.UUID) (*models.EORecordType, error) {
+func (f *platformLadderTypes) GetByID(_ context.Context, id uuid.UUID) (*models.PlatformRecordType, error) {
 	if !f.known[id] {
 		return nil, nil
 	}
-	return &models.EORecordType{ID: id}, nil
+	return &models.PlatformRecordType{ID: id}, nil
 }
 
 func TestMoveLateRecordUpTheLadder(t *testing.T) {
-	eoSLAFreezeClock(t)
+	platformSLAFreezeClock(t)
 	day := 24 * time.Hour
 	legal := &models.Department{ID: uuid.New(), Name: "Legal Affairs"}
 	eo := &models.Department{ID: uuid.New(), Name: "Executive Office"}
@@ -74,10 +74,10 @@ func TestMoveLateRecordUpTheLadder(t *testing.T) {
 	he := &models.Department{ID: uuid.New(), Name: "H.E."}
 	ladder := []*models.Department{eo, sec, he}
 	days := []int{3, 7, 14}
-	depts := &eoLadderDepts{byID: map[uuid.UUID]*models.Department{legal.ID: legal, eo.ID: eo, sec.ID: sec, he.ID: he}}
+	depts := &platformLadderDepts{byID: map[uuid.UUID]*models.Department{legal.ID: legal, eo.ID: eo, sec.ID: sec, he.ID: he}}
 
 	due := func(daysLate int) *time.Time {
-		d := eoSLAEpoch.Add(-time.Duration(daysLate) * day)
+		d := platformSLAEpoch.Add(-time.Duration(daysLate) * day)
 		return &d
 	}
 	withBody := func(id uuid.UUID) datatypes.JSON {
@@ -86,21 +86,21 @@ func TestMoveLateRecordUpTheLadder(t *testing.T) {
 
 	cases := []struct {
 		name      string
-		rec       models.EORecord
+		rec       models.PlatformRecord
 		wantValue string
 		wantOwner *uuid.UUID
 	}{
-		{"not late enough", models.EORecord{DueDate: due(2), Values: withBody(legal.ID)}, "", nil},
-		{"3 days late goes to Executive Office", models.EORecord{DueDate: due(3), Values: withBody(legal.ID)}, eo.ID.String(), nil},
-		{"7 days late goes to HE Secretaries", models.EORecord{DueDate: due(8), OwningBodyID: &eo.ID}, "", &sec.ID},
-		{"14 days late goes to H.E.", models.EORecord{DueDate: due(20), Values: withBody(legal.ID)}, he.ID.String(), nil},
-		{"already higher, stays", models.EORecord{DueDate: due(8), OwningBodyID: &he.ID}, "", nil},
-		{"no department, stays", models.EORecord{DueDate: due(20)}, "", nil},
+		{"not late enough", models.PlatformRecord{DueDate: due(2), Values: withBody(legal.ID)}, "", nil},
+		{"3 days late goes to Executive Office", models.PlatformRecord{DueDate: due(3), Values: withBody(legal.ID)}, eo.ID.String(), nil},
+		{"7 days late goes to HE Secretaries", models.PlatformRecord{DueDate: due(8), OwningBodyID: &eo.ID}, "", &sec.ID},
+		{"14 days late goes to H.E.", models.PlatformRecord{DueDate: due(20), Values: withBody(legal.ID)}, he.ID.String(), nil},
+		{"already higher, stays", models.PlatformRecord{DueDate: due(8), OwningBodyID: &he.ID}, "", nil},
+		{"no department, stays", models.PlatformRecord{DueDate: due(20)}, "", nil},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			records := &eoLadderRecords{}
-			s := &EscalationGroupService{eoRecords: records, departments: depts}
+			records := &platformLadderRecords{}
+			s := &EscalationGroupService{platformRecords: records, departments: depts}
 			tc.rec.ID, tc.rec.RecordTypeID, tc.rec.Reference = uuid.New(), uuid.New(), "EO-DIR-2026-001-A1"
 			if err := s.moveUp(context.Background(), tc.rec, ladder, days); err != nil {
 				t.Fatal(err)
@@ -122,9 +122,9 @@ func TestMoveLateRecordUpTheLadder(t *testing.T) {
 	}
 
 	t.Run("history says where it moved", func(t *testing.T) {
-		records := &eoLadderRecords{}
-		s := &EscalationGroupService{eoRecords: records, departments: depts}
-		rec := models.EORecord{ID: uuid.New(), RecordTypeID: uuid.New(), DueDate: due(3), Values: withBody(legal.ID)}
+		records := &platformLadderRecords{}
+		s := &EscalationGroupService{platformRecords: records, departments: depts}
+		rec := models.PlatformRecord{ID: uuid.New(), RecordTypeID: uuid.New(), DueDate: due(3), Values: withBody(legal.ID)}
 		if err := s.moveUp(context.Background(), rec, ladder, days); err != nil {
 			t.Fatal(err)
 		}
@@ -134,9 +134,9 @@ func TestMoveLateRecordUpTheLadder(t *testing.T) {
 	})
 
 	t.Run("days come from the settings", func(t *testing.T) {
-		records := &eoLadderRecords{}
-		s := &EscalationGroupService{eoRecords: records, departments: depts}
-		rec := models.EORecord{ID: uuid.New(), RecordTypeID: uuid.New(), DueDate: due(2), Values: withBody(legal.ID)}
+		records := &platformLadderRecords{}
+		s := &EscalationGroupService{platformRecords: records, departments: depts}
+		rec := models.PlatformRecord{ID: uuid.New(), RecordTypeID: uuid.New(), DueDate: due(2), Values: withBody(legal.ID)}
 		if err := s.moveUp(context.Background(), rec, ladder, []int{1, 2, 5}); err != nil {
 			t.Fatal(err)
 		}
@@ -146,8 +146,8 @@ func TestMoveLateRecordUpTheLadder(t *testing.T) {
 	})
 
 	t.Run("wrong number of days moves nothing", func(t *testing.T) {
-		records := &eoLadderRecords{}
-		s := &EscalationGroupService{eoRecords: records, departments: depts, cfg: config.EscalationConfig{LadderDaysLate: []int{3, 7}}}
+		records := &platformLadderRecords{}
+		s := &EscalationGroupService{platformRecords: records, departments: depts, cfg: config.EscalationConfig{LadderDaysLate: []int{3, 7}}}
 		group := models.EscalationGroup{Name: "two days only", RecordTypeIDs: models.TextArray{uuid.New().String()}}
 		s.moveLateRecordsUp(context.Background(), group)
 		if records.values != nil || records.updated != nil || len(records.history) != 0 {
@@ -158,7 +158,7 @@ func TestMoveLateRecordUpTheLadder(t *testing.T) {
 
 func TestEscalationGroupRecordTypes(t *testing.T) {
 	known := uuid.New()
-	s := &EscalationGroupService{eoTypes: &eoLadderTypes{known: map[uuid.UUID]bool{known: true}}}
+	s := &EscalationGroupService{platformTypes: &platformLadderTypes{known: map[uuid.UUID]bool{known: true}}}
 
 	got, err := s.checkRecordTypes(context.Background(), []string{known.String(), known.String()})
 	if err != nil || len(got) != 1 || got[0] != known.String() {
@@ -176,11 +176,11 @@ func TestEscalationGroupRecordTypes(t *testing.T) {
 }
 
 func TestLateRecordsEmail(t *testing.T) {
-	eoSLAFreezeClock(t)
-	due := eoSLAEpoch.Add(-3 * 24 * time.Hour)
-	rows := []models.EORecord{{Reference: "EO-DIR-2026-001-A1", DueDate: &due, SubjectEn: "Draft <the> protocol", SubjectAr: "إعداد المسودة"}}
+	platformSLAFreezeClock(t)
+	due := platformSLAEpoch.Add(-3 * 24 * time.Hour)
+	rows := []models.PlatformRecord{{Reference: "EO-DIR-2026-001-A1", DueDate: &due, SubjectEn: "Draft <the> protocol", SubjectAr: "إعداد المسودة"}}
 
-	subject, body := eoLateRecordsEmail("en", "Omar", rows, 3, "http://localhost:5173/")
+	subject, body := platformLateRecordsEmail("en", "Omar", rows, 3, "http://localhost:5173/")
 	for _, want := range []string{"Hello Omar", "EO-DIR-2026-001-A1", "(3 day(s) late)", "...and 2 more.", "http://localhost:5173/eo/executive-tracker", "Draft &lt;the&gt; protocol"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("body is missing %q:\n%s", want, body)
@@ -190,14 +190,14 @@ func TestLateRecordsEmail(t *testing.T) {
 		t.Errorf("subject %q", subject)
 	}
 
-	subject, body = eoLateRecordsEmail("ar", "Omar", rows, 1, "http://localhost:5173")
+	subject, body = platformLateRecordsEmail("ar", "Omar", rows, 1, "http://localhost:5173")
 	if subject != "سجلات متأخرة: 1" || !strings.Contains(body, `dir="rtl"`) || strings.Contains(body, "سجلات أخرى") {
 		t.Errorf("arabic subject %q body %s", subject, body)
 	}
 }
 
 func TestLateRecordsSkipSMSOnlyGroup(t *testing.T) {
-	s := &EscalationGroupService{eoRecords: &eoLadderRecords{}}
+	s := &EscalationGroupService{platformRecords: &platformLadderRecords{}}
 	group := models.EscalationGroup{Name: "sms only", Channel: "sms", RecordTypeIDs: models.TextArray{uuid.New().String()}}
 	if s.sendLateRecords(context.Background(), group, []models.User{{ID: uuid.New()}}) {
 		t.Error("an SMS-only group should not send late records")

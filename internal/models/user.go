@@ -105,14 +105,14 @@ func (u *User) HasPermission(permissionCode string) bool {
 // in the order the roles carry them.
 //
 // It applies the SAME is_active test HasPermission does, because the two are
-// read as one fact by the EO per-type gate: the route check asks
+// read as one fact by the Platform per-type gate: the route check asks
 // HasPermission(eo:<type_key>:view) and the register's list filter is built
-// from this list (see EOTypeKeysFromPermissionCodes). If this returned a code
+// from this list (see PlatformTypeKeysFromPermissionCodes). If this returned a code
 // HasPermission would refuse, a caller would be answered 403 on one record and
 // shown that same record in the register.
 //
 // A super admin is not special-cased: this is what the user is GRANTED, and
-// both EO surfaces short-circuit on IsSuperAdmin before they consult it.
+// both Platform surfaces short-circuit on IsSuperAdmin before they consult it.
 func (u *User) PermissionCodes() []string {
 	seen := map[string]bool{}
 	out := []string{}

@@ -1,0 +1,280 @@
+package services
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log"
+	"sync"
+	"time"
+
+	"github.com/automax/backend/internal/models"
+	"github.com/automax/backend/internal/repository"
+)
+
+const (
+	// platformTimerDefaultInterval is used when the configured interval is zero or
+	// negative. Unlike the five-minute polls (spec §7.10) it is short, because
+	// a timer is only as punctual as the poll that finds it.
+	platformTimerDefaultInterval = 30 * time.Second
+	// platformTimerHandlerTimeout bounds one handler call, and platformTimerBatchBudget
+	// bounds the whole claimed batch, to just inside the claim lease. Handlers
+	// run one after another, so a per-call limit alone would let timer n of 50
+	// start long after the lease expired and another replica re-claimed it.
+	// Once the budget is spent the unrun tail is released, not run.
+	platformTimerHandlerTimeout = repository.PlatformTimerClaimLease - time.Minute
+	platformTimerBatchBudget    = repository.PlatformTimerClaimLease - time.Minute
+	// platformTimerBookkeepingTimeout bounds the writes that record an outcome. They
+	// run on a context detached from the run's, so a shutdown cannot lose the
+	// record of a timer that already fired.
+	platformTimerBookkeepingTimeout = 5 * time.Second
+	// platformTimerBatchSize is how many timers one ClaimDue call takes. RunOnce keeps
+	// claiming until a batch comes back short.
+	platformTimerBatchSize = 50
+)
+
+// ErrPlatformTimerRecordGone is what a handler returns when the timer's record no
+// longer exists (soft-deleted or never committed). The monitor cancels the
+// record's remaining timers instead of leaving them to be retried forever.
+var ErrPlatformTimerRecordGone = errors.New("eo timer: record no longer exists")
+
+// PlatformTimerHandler fires one claimed timer.
+//
+// Delivery is at-least-once: a timer whose handler fails, or whose worker dies,
+// is claimed again once its lease expires (repository.PlatformTimerClaimLease), so a
+// handler must be idempotent.
+//
+// The context carries NO actor (WithPlatformActor): a worker has no HTTP user, and a
+// capability hook that needs one — the approval capability errors without it —
+// must not be reached from a timer. A handler that acts on a record must do so
+// as an explicit system actor of its own choosing; the monitor does not invent
+// one, because attributing a system action to a real user would falsify the
+// audit trail.
+type PlatformTimerHandler func(ctx context.Context, timer models.PlatformTimer) error
+
+// PlatformTimerMonitor fires due durable timers. It is replica-safe: ClaimDue hands
+// each timer to exactly one worker, so any number of API replicas may run one.
+type PlatformTimerMonitor interface {
+	Start(ctx context.Context)
+	Stop()
+	RunOnce(ctx context.Context) error
+}
+
+type platformTimerMonitor struct {
+	repo     repository.PlatformTimerRepository
+	handler  PlatformTimerHandler
+	interval time.Duration
+	now      func() time.Time
+	timeout  time.Duration
+	budget   time.Duration
+
+	mu      sync.Mutex
+	running bool
+	gen     int
+	cancel  context.CancelFunc
+}
+
+// NewPlatformTimerMonitor builds the worker. A zero or negative interval falls back
+// to platformTimerDefaultInterval rather than panicking in time.NewTicker.
+func NewPlatformTimerMonitor(repo repository.PlatformTimerRepository, handler PlatformTimerHandler, interval time.Duration) PlatformTimerMonitor {
+	if interval <= 0 {
+		interval = platformTimerDefaultInterval
+	}
+	return &platformTimerMonitor{repo: repo, handler: handler, interval: interval, now: time.Now, timeout: platformTimerHandlerTimeout, budget: platformTimerBatchBudget}
+}
+
+// Start runs once immediately and then every interval, until Stop or ctx is
+// cancelled. Calling it while already running does nothing.
+func (m *platformTimerMonitor) Start(ctx context.Context) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.running {
+		return
+	}
+	runCtx, cancel := context.WithCancel(ctx)
+	m.running, m.cancel = true, cancel
+	m.gen++
+	gen := m.gen
+	log.Printf("[PlatformTimerMonitor] started: interval=%v", m.interval)
+
+	go func() {
+		defer func() {
+			cancel()
+			// If ctx was cancelled from outside, Stop was never called: mark
+			// the monitor stopped so it can be started again.
+			m.mu.Lock()
+			if m.gen == gen {
+				m.running = false
+			}
+			m.mu.Unlock()
+		}()
+		if err := m.RunOnce(runCtx); err != nil {
+			log.Printf("[PlatformTimerMonitor] initial run failed: %v", err)
+		}
+		ticker := time.NewTicker(m.interval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ticker.C:
+				if err := m.RunOnce(runCtx); err != nil {
+					log.Printf("[PlatformTimerMonitor] run failed: %v", err)
+				}
+			case <-runCtx.Done():
+				log.Println("[PlatformTimerMonitor] stopped")
+				return
+			}
+		}
+	}()
+}
+
+// Stop ends the loop. It is safe before Start and safe to call repeatedly. It
+// does not wait for a run in progress; that run's context is cancelled, and any
+// timer it had claimed but not finished is re-claimed after its lease.
+func (m *platformTimerMonitor) Stop() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if !m.running {
+		return
+	}
+	m.running = false
+	m.cancel()
+}
+
+// RunOnce claims every due timer and fires each. One timer failing does not
+// stop the others; the failures come back joined.
+func (m *platformTimerMonitor) RunOnce(ctx context.Context) error {
+	if m.handler == nil {
+		return errors.New("eo timer monitor has no handler")
+	}
+	var errs []error
+	for {
+		if err := ctx.Err(); err != nil {
+			return errors.Join(append(errs, err)...)
+		}
+		timers, err := m.repo.ClaimDue(ctx, m.now(), platformTimerBatchSize)
+		if err != nil {
+			return errors.Join(append(errs, err)...)
+		}
+		batchCtx, cancelBatch := context.WithTimeout(ctx, m.budget)
+		budgetSpent := false
+		for i, tm := range timers {
+			if ctx.Err() != nil {
+				// Shutting down: the rest were claimed (an attempt counted)
+				// but never run, so give them back instead of failing them.
+				cancelBatch()
+				m.release(timers[i:])
+				return errors.Join(append(errs, ctx.Err())...)
+			}
+			if batchCtx.Err() != nil {
+				// The lease is nearly up: another replica may legitimately
+				// re-claim the rest. Hand them back (only while the claim is
+				// still ours, see Release) and pick them up on the next pass.
+				m.release(timers[i:])
+				budgetSpent = true
+				break
+			}
+			if err := m.fire(ctx, batchCtx, tm); err != nil {
+				errs = append(errs, err)
+			}
+		}
+		cancelBatch()
+		if !budgetSpent && len(timers) < platformTimerBatchSize {
+			return errors.Join(errs...)
+		}
+	}
+}
+
+// release returns unprocessed timers on a fresh, bounded context, since the
+// run's own is already cancelled.
+func (m *platformTimerMonitor) release(timers []models.PlatformTimer) {
+	rctx, cancel := m.bookkeepingCtx(context.Background())
+	defer cancel()
+	for _, tm := range timers {
+		if tm.ClaimedAt == nil {
+			continue
+		}
+		if err := m.repo.Release(rctx, tm.ID, *tm.ClaimedAt); err != nil {
+			log.Printf("[PlatformTimerMonitor] release timer %s: %v", tm.ID, err)
+		}
+	}
+}
+
+// platformClaimedAt is the claim's identity. A timer without one (never the case for
+// a ClaimDue result) matches no row, so its writes are refused, not misapplied.
+func platformClaimedAt(tm models.PlatformTimer) time.Time {
+	if tm.ClaimedAt == nil {
+		return time.Time{}
+	}
+	return *tm.ClaimedAt
+}
+
+// bookkeepingCtx detaches from parent's cancellation but keeps a deadline.
+func (m *platformTimerMonitor) bookkeepingCtx(parent context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(parent), platformTimerBookkeepingTimeout)
+}
+
+// fire runs one timer. The handler gets batchCtx (so it cannot outlive the
+// batch budget) under its own per-call timeout; every outcome write uses a
+// detached context, so a shutdown that arrives as the handler returns still
+// records the result.
+func (m *platformTimerMonitor) fire(ctx, batchCtx context.Context, tm models.PlatformTimer) error {
+	hctx, cancelHandler := context.WithTimeout(batchCtx, m.timeout)
+	defer cancelHandler()
+	err := m.handler(hctx, tm)
+	bctx, cancel := m.bookkeepingCtx(ctx)
+	defer cancel()
+	switch {
+	case err == nil:
+		if err := m.repo.MarkFired(bctx, tm.ID, platformClaimedAt(tm)); err != nil {
+			// Cancelled while the handler ran: nothing to record.
+			if errors.Is(err, repository.ErrPlatformTimerNotClaimed) {
+				return nil
+			}
+			return fmt.Errorf("timer %s fired but could not be marked: %w", tm.ID, err)
+		}
+		return nil
+	case errors.Is(err, ErrPlatformTimerRecordGone):
+		if cerr := m.repo.CancelForRecord(bctx, tm.RecordID); cerr != nil {
+			return fmt.Errorf("timer %s: record gone, cancel failed: %w", tm.ID, cerr)
+		}
+		return nil
+	case ctx.Err() != nil:
+		// Interrupted by shutdown, not a genuine failure of the timer.
+		m.release([]models.PlatformTimer{tm})
+		return fmt.Errorf("timer %s interrupted: %w", tm.ID, err)
+	default:
+		// Stays claimed and is re-delivered after the lease, until it has used
+		// its attempts, when the repository marks it failed.
+		failed, rerr := m.repo.RecordFailure(bctx, tm.ID, platformClaimedAt(tm), err.Error())
+		if rerr != nil && !errors.Is(rerr, repository.ErrPlatformTimerNotClaimed) {
+			err = errors.Join(err, rerr)
+		}
+		if failed {
+			log.Printf("[PlatformTimerMonitor] timer %s (%s) gave up after %d attempts: %v", tm.ID, tm.CapabilityKey, tm.Attempts, err)
+		}
+		return fmt.Errorf("timer %s (%s) failed: %w", tm.ID, tm.CapabilityKey, err)
+	}
+}
+
+// NewPlatformTimerRouter dispatches a claimed timer to the handler registered for its
+// CapabilityKey. The map is copied, so a later mutation by the caller cannot
+// change routing under a running monitor.
+//
+// A key nobody claims is an ERROR, not a success: the monitor marks a timer
+// fired when its handler returns nil, so silently succeeding would make the
+// timer vanish with nothing done. An error takes the bounded-retry path
+// (PlatformTimerMaxAttempts), after which the timer is marked failed and logged.
+// Errors from a handler, ErrPlatformTimerRecordGone included, are returned as is.
+func NewPlatformTimerRouter(handlers map[string]PlatformTimerHandler) PlatformTimerHandler {
+	routes := make(map[string]PlatformTimerHandler, len(handlers))
+	for k, h := range handlers {
+		routes[k] = h
+	}
+	return func(ctx context.Context, timer models.PlatformTimer) error {
+		h, ok := routes[timer.CapabilityKey]
+		if !ok || h == nil {
+			return fmt.Errorf("eo timer %s: no handler for capability key %q", timer.ID, timer.CapabilityKey)
+		}
+		return h(ctx, timer)
+	}
+}

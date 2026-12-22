@@ -4,7 +4,7 @@
 
 **Goal:** Give the Executive Office a screen where an administrator configures record types, their fields and the links between them — so the twelfth record type costs a configuration change rather than a release.
 
-**Architecture:** The designer API is already complete and reviewed: nine routes on `/admin/eo-record-types` covering types, field definitions and link types. This plan builds the client for it, plus the one backend capability §7.14 specifies and nobody built — a confirmed-destructive edit with a stated reason — which is also what unblocks restoring the six file fields Plan 3 relaxed.
+**Architecture:** The designer API is already complete and reviewed: nine routes on `/admin/platform-record-types` covering types, field definitions and link types. This plan builds the client for it, plus the one backend capability §7.14 specifies and nobody built — a confirmed-destructive edit with a stated reason — which is also what unblocks restoring the six file fields Plan 3 relaxed.
 
 **Tech Stack:** Go 1.25.0, Fiber v2.52.10, GORM v1.31.1, PostgreSQL 15.15, Go stdlib `testing`. React 18 + TypeScript + Vite, React Query, Tailwind v4.1.18, `@xyflow/react`.
 
@@ -95,7 +95,7 @@ The confirmation must name **what** is being confirmed, not merely that someone 
 - Modify: `src/App.tsx`, `src/components/layout/AdminLayout.tsx`, `src/constants/permissions.ts`, `src/i18n/locales/{en,ar}.json`
 
 **Interfaces:**
-- Consumes: `GET /admin/eo-record-types`, `GET /:id`, `POST /`, `PUT /:id`, `DELETE /:id`.
+- Consumes: `GET /admin/platform-record-types`, `GET /:id`, `POST /`, `PUT /:id`, `DELETE /:id`.
 - Produces: the three-tab shell F2–F4 fill, and `eoTypeKeys`, a frozen query-key factory in the house style.
 
 There is no EO entry in `AdminLayout.tsx` today — the module is invisible from the admin panel. Follow `GoalsPage.tsx` for the list and the existing admin routing for the wiring.
@@ -118,7 +118,7 @@ There is no EO entry in `AdminLayout.tsx` today — the module is invisible from
 - Create: `src/components/eo/designer/EoFieldsTab.tsx`, `src/components/eo/designer/EoFieldEditor.tsx`
 
 **Interfaces:**
-- Consumes: `GET /admin/eo-record-types/:id/fields` (now on `eo:view` since Plan 3), `POST /:id/fields`, `PUT /:id/fields/:field_id`, `DELETE /:id/fields/:field_id`.
+- Consumes: `GET /admin/platform-record-types/:id/fields` (now on `eo:view` since Plan 3), `POST /:id/fields`, `PUT /:id/fields/:field_id`, `DELETE /:id/fields/:field_id`.
 
 This is the tab that matters. Eighteen field kinds exist — `text`, `long_text`, `dropdown`, `date`, `date_time`, `number`, `percent`, `yes_no`, `user`, `user_date`, `org_unit`, `multi_org_unit`, `external_body`, `file`, `multi_file`, `auto_number`, `link`, `workflow_state`. Read the kind constants in `internal/models/eo_record_type.go` rather than trusting this list.
 
@@ -138,7 +138,7 @@ This is the tab that matters. Eighteen field kinds exist — `text`, `long_text`
 - Create: `src/components/eo/designer/EoLinksTab.tsx`
 
 **Interfaces:**
-- Consumes: `GET /admin/eo-record-types/link-types`, `POST /link-types`, `PUT /link-types/:link_type_id`, `DELETE /link-types/:link_type_id`.
+- Consumes: `GET /admin/platform-record-types/link-types`, `POST /link-types`, `PUT /link-types/:link_type_id`, `DELETE /link-types/:link_type_id`.
 
 Link types carry source and target types, cardinality, and the rules Plan 2 relies on — `derive_deadline_from_parent`, `cascade_sensitivity`, `blocks_closure`. Those rules are why a letter cannot close while a referral is open, so the tab must make them legible rather than hiding them behind a key name.
 
@@ -185,7 +185,7 @@ The dialog must state **what** will happen, not ask whether the administrator is
 - [ ] **Step 2: Wire it** to every destructive path the fields tab can reach.
 - [ ] **Step 3: Verify in a browser** — restore `eo_task.evidence` to **`at_state`** on a type that holds records, with a reason, and confirm it succeeds and the reason reaches the action log. **This is blocker 1 of 3 closing; prove it, do not assume it.**
 
-  **Use that field and that mode deliberately, not another.** Plan 3's Task D1 established that restoring a *create-time* `always` file field — `eo_incoming_correspondence.attachments`, `eo_draft_decision_study.draft_file`, `.study_report`, `eo_objection.proof` — reintroduces an unfillable form whatever Documenta is doing, because `POST /eo-records/:id/files` needs a record id and a create form has none. The two `at_state` evidence fields are the only two of the six whose restoration is meaningful today. Demonstrating the mechanism on a field that should not be restored would prove the plumbing and teach the wrong lesson.
+  **Use that field and that mode deliberately, not another.** Plan 3's Task D1 established that restoring a *create-time* `always` file field — `eo_incoming_correspondence.attachments`, `eo_draft_decision_study.draft_file`, `.study_report`, `eo_objection.proof` — reintroduces an unfillable form whatever Documenta is doing, because `POST /platform-records/:id/files` needs a record id and a create form has none. The two `at_state` evidence fields are the only two of the six whose restoration is meaningful today. Demonstrating the mechanism on a field that should not be restored would prove the plumbing and teach the wrong lesson.
 - [ ] **Step 4: `type-check`, `lint`, commit.**
 
 ---
@@ -219,7 +219,7 @@ right: narrow the link type's targets, or widen the pattern. The demo data ties
 assignments to stages through the `from_stage` link field instead.
 
 **3. Blocked transitions are offered and then refused.**
-`GET /eo-records/:id/transitions` lists `close` on a letter with an open
+`GET /platform-records/:id/transitions` lists `close` on a letter with an open
 sub-referral, and `raise_to_he` on a study with an open objection; executing
 either answers 409 *"An open child record blocks this transition"*. Blocking is
 enforced at execution but not reflected in the available-transitions list, so

@@ -1055,8 +1055,8 @@ git commit -m "feat(eo): per-state SLA scheduling and escalation events"
 **Interfaces:**
 - Consumes: Tasks 11, 12, 14, 16.
 - Produces the routes:
-  - `v1.Group("/eo-records", authMiddleware.Authenticate(), licenseMiddleware.RequireLicensedFeature(string(licensing.FeatureEOPlatform)))` → `POST /` (`eo:create`), `GET /` (`eo:view`), `GET /stats`, `GET /my-assigned`, `GET /:id` (`eo:view`), `PUT /:id` (`eo:update`), `DELETE /:id` (`eo:delete`), `GET /:id/transitions` (`eo:view`), `POST /:id/transition` (`eo:transition`), `GET /:id/children`, `POST /:id/links`.
-  - `admin.Group("/eo-record-types", licenseMiddleware.RequireLicensedFeature(string(licensing.FeatureEOPlatform)))` → full CRUD on types, field defs and link types, all behind `eo:types:manage`.
+  - `v1.Group("/platform-records", authMiddleware.Authenticate(), licenseMiddleware.RequireLicensedFeature(string(licensing.FeatureEOPlatform)))` → `POST /` (`eo:create`), `GET /` (`eo:view`), `GET /stats`, `GET /my-assigned`, `GET /:id` (`eo:view`), `PUT /:id` (`eo:update`), `DELETE /:id` (`eo:delete`), `GET /:id/transitions` (`eo:view`), `POST /:id/transition` (`eo:transition`), `GET /:id/children`, `POST /:id/links`.
+  - `admin.Group("/platform-record-types", licenseMiddleware.RequireLicensedFeature(string(licensing.FeatureEOPlatform)))` → full CRUD on types, field defs and link types, all behind `eo:types:manage`.
 
 Literal paths (`/stats`, `/my-assigned`) are registered **before** `/:id`.
 
@@ -1064,7 +1064,7 @@ Literal paths (`/stats`, `/my-assigned`) are registered **before** `/:id`.
 
 In the house style — a throwaway `fiber.New()` driven with `app.Test(httptest.NewRequest(...))`, no router wiring and no database (`epm_insert_duplicate_test.go:80`):
 
-`TestCreateEORecordReturns201WithEnvelope`; `TestCreateEORecordValidationErrorShape` (the `{"success":false,"errors":{field:message}}` map shape, not the `"error"` string shape); `TestListEORecordsClampsLimit` (`limit=0` must not reach `utils.PaginatedSuccessResponse`, which divides by it unguarded); `TestEORecordRoutesOrderStaticBeforeParam` (register the real route set on a test app and assert `/eo-records/stats` does not resolve to the `/:id` handler).
+`TestCreateEORecordReturns201WithEnvelope`; `TestCreateEORecordValidationErrorShape` (the `{"success":false,"errors":{field:message}}` map shape, not the `"error"` string shape); `TestListEORecordsClampsLimit` (`limit=0` must not reach `utils.PaginatedSuccessResponse`, which divides by it unguarded); `TestEORecordRoutesOrderStaticBeforeParam` (register the real route set on a test app and assert `/platform-records/stats` does not resolve to the `/:id` handler).
 
 - [ ] **Step 2: Run them to verify they fail**
 

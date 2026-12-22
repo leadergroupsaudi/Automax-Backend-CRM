@@ -13,8 +13,8 @@ import (
 //
 // WHY BOTH. Permission carries soft deletes, but GORM's plain `uniqueIndex`
 // tag has no predicate, so a soft-deleted row kept its code AND its name
-// forever. Fixing only code would move the failure to name — EO per-type
-// permissions are named "EO <verb> <key>" — and look exactly like the bug was
+// forever. Fixing only code would move the failure to name — Platform per-type
+// permissions are named "Platform <verb> <key>" — and look exactly like the bug was
 // not fixed. With both partial, retiring a record type (which now soft-deletes
 // its permissions) releases its key for reuse.
 //

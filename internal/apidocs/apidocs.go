@@ -6,10 +6,10 @@ import (
 	"github.com/gofiber/fiber/v2"
 )
 
-//go:embed eo-api.openapi.yaml
-var eoSpec []byte
+//go:embed platform-api.openapi.yaml
+var platformSpec []byte
 
-const eoSwaggerPage = `<!doctype html>
+const platformSwaggerPage = `<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -38,10 +38,10 @@ window.ui = SwaggerUIBundle({
 func RegisterRoutes(app *fiber.App) {
 	app.Get("/api/docs/eo", func(c *fiber.Ctx) error {
 		c.Set(fiber.HeaderContentType, fiber.MIMETextHTMLCharsetUTF8)
-		return c.SendString(eoSwaggerPage)
+		return c.SendString(platformSwaggerPage)
 	})
 	app.Get("/api/docs/eo/openapi.yaml", func(c *fiber.Ctx) error {
 		c.Set(fiber.HeaderContentType, "application/yaml; charset=utf-8")
-		return c.Send(eoSpec)
+		return c.Send(platformSpec)
 	})
 }

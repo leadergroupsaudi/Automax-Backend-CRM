@@ -84,7 +84,7 @@ and database (`eo_devtest`) is now the way to run `internal/repository` and
 
 ## Still open, carried forward
 
-- **§7.3 option-source sign-off endpoint gap** — `GET /api/v1/admin/eo-signoff`
+- **§7.3 option-source sign-off endpoint gap** — `GET /api/v1/admin/platform-signoff`
   knows nothing of the taxonomy or the role mapping (Plan 5, "MUST REACH THE
   CLIENT").
 - **`eo_objection.proof` is unplaceable** until that workflow gains a
