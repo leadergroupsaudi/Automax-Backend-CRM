@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/automax/backend/internal/models"
 	"github.com/google/uuid"
@@ -129,13 +130,8 @@ func platformReportExpr(q *PlatformReportQuery, key string) (string, error) {
 // same way on a record type.
 func applyPlatformReportFilters(q *gorm.DB, rq *PlatformReportQuery) (*gorm.DB, error) {
 	for _, f := range rq.Filters {
-		op := f.Operator
-		switch op {
-		case "is_empty":
-			op = "is_null"
-		case "is_not_empty":
-			op = "is_not_null"
-		}
+		// The builder's dialect, translated once. See ReportOperator.
+		op := ReportOperator(f.Operator)
 		expr, err := platformReportExpr(rq, f.Field)
 		if err != nil {
 			return nil, err
@@ -154,6 +150,23 @@ func applyPlatformReportFilters(q *gorm.DB, rq *PlatformReportQuery) (*gorm.DB, 
 			q = q.Where(expr+" <> ?", f.Value)
 		case "contains":
 			q = q.Where(expr+" ILIKE ?", "%"+platformReportString(f.Value)+"%")
+		case "not_contains":
+			// A field a record never set contains nothing, so it satisfies
+			// "does not contain". NOT ILIKE alone would drop every such row.
+			q = q.Where("("+expr+" IS NULL OR "+expr+" NOT ILIKE ?)", "%"+platformReportString(f.Value)+"%")
+		case "not_in":
+			q = q.Where("("+expr+" IS NULL OR "+expr+" NOT IN ?)", f.Value)
+		case "on_date":
+			// A day is a range; equality against a timestamp matches midnight
+			// and nothing else.
+			day, err := time.Parse(time.DateOnly, platformReportString(f.Value))
+			if err != nil {
+				if day, err = time.Parse(time.RFC3339, platformReportString(f.Value)); err != nil {
+					continue
+				}
+			}
+			start := time.Date(day.Year(), day.Month(), day.Day(), 0, 0, 0, 0, day.Location())
+			q = q.Where(expr+" >= ? AND "+expr+" < ?", start, start.AddDate(0, 0, 1))
 		case "starts_with":
 			q = q.Where(expr+" ILIKE ?", platformReportString(f.Value)+"%")
 		case "ends_with":

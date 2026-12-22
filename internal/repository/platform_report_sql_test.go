@@ -169,3 +169,37 @@ func TestSubjectResolutionIsRestrictedToWhatTheCallerCanSee(t *testing.T) {
 		t.Errorf("the predicate subject resolution runs under does not restrict by visible_to:\n%s", sql)
 	}
 }
+
+// A record type's report speaks the same operator dialect as every other data
+// source: a filter means the same thing wherever it is pointed.
+func TestReportOperatorsOnARecordTypeMatchTheBuilder(t *testing.T) {
+	cols := map[string]PlatformReportColumn{
+		"lead_score":     {Key: "lead_score", Type: PlatformReportNumber},
+		"last_contacted": {Key: "last_contacted", Type: PlatformReportDate},
+	}
+	for _, c := range []struct{ operator, value, want string }{
+		{"greater_than", "50", "::numeric >"},
+		{"less_than_or_equal", "50", "::numeric <="},
+		{"after", "2026-01-01", "::timestamptz >"},
+		{"on_date", "2026-01-01", "::timestamptz >="},
+	} {
+		field := "lead_score"
+		if strings.Contains(c.want, "timestamptz") {
+			field = "last_contacted"
+		}
+		sql := platformReportSQL(t, PlatformReportQuery{
+			Columns: cols,
+			Filters: []models.ReportFilterConfig{{Field: field, Operator: c.operator, Value: c.value}},
+		})
+		if !strings.Contains(sql, c.want) {
+			t.Errorf("operator %q did not reach the query (want %q):\n%s", c.operator, c.want, sql)
+		}
+	}
+
+	sql := platformReportSQL(t, PlatformReportQuery{
+		Filters: []models.ReportFilterConfig{{Field: "lead_source", Operator: "not_contains", Value: "web"}},
+	})
+	if !strings.Contains(sql, "IS NULL OR") || !strings.Contains(sql, "NOT ILIKE") {
+		t.Errorf("not_contains dropped the records with no value:\n%s", sql)
+	}
+}

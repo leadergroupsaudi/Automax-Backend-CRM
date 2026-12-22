@@ -566,6 +566,19 @@ var dataSourceFilterFields = map[string]map[string]string{
 	"departments_by_status":     departmentCountByStatusFilterFields,
 }
 
+// reportFilterString reads a filter value as text. A value that is not a
+// string is rendered rather than dropped: a number typed into a "contains" box
+// is still what the person meant.
+func reportFilterString(v interface{}) string {
+	if s, ok := v.(string); ok {
+		return s
+	}
+	if v == nil {
+		return ""
+	}
+	return fmt.Sprint(v)
+}
+
 // hasFilter returns true if any filter in the slice targets the given field name.
 func hasFilter(filters []models.ReportFilterConfig, field string) bool {
 	for _, f := range filters {
@@ -618,15 +631,8 @@ func (r *reportRepository) applyFilters(ctx context.Context, query *gorm.DB, fil
 		if col == "" {
 			continue // silently skip; handled by the query function directly (e.g. subquery filters)
 		}
-		// The builder offers these as "Is empty" / "Is not empty"; the query
-		// speaks SQL. Both spellings are accepted here so a report saved with
-		// either keeps working.
-		switch f.Operator {
-		case "is_empty":
-			f.Operator = "is_null"
-		case "is_not_empty":
-			f.Operator = "is_not_null"
-		}
+		// The builder's dialect, translated once. See ReportOperator.
+		f.Operator = ReportOperator(f.Operator)
 		// is_null / is_not_null are the only operators that legitimately carry no value, so they
 		// must be exempt from the nil-value guard below - otherwise they are silently dropped and
 		// the filter is a no-op.
@@ -645,6 +651,22 @@ func (r *reportRepository) applyFilters(ctx context.Context, query *gorm.DB, fil
 			query = query.Where(col+" != ?", f.Value)
 		case "contains":
 			query = query.Where(col+" ILIKE ?", "%"+f.Value.(string)+"%")
+		case "not_contains":
+			// A row where the column is NULL contains nothing, so it satisfies
+			// "does not contain". NOT ILIKE alone would drop it, and the
+			// person filtering for "not X" would lose every empty row.
+			query = query.Where("("+col+" IS NULL OR "+col+" NOT ILIKE ?)", "%"+reportFilterString(f.Value)+"%")
+		case "not_in":
+			query = query.Where("("+col+" IS NULL OR "+col+" NOT IN ?)", f.Value)
+		case "on_date":
+			// A day is a range. Comparing a timestamp to a date by equality
+			// matches only midnight exactly, which is never what "on this
+			// date" means.
+			if day, err := parseDateFlexible(reportFilterString(f.Value), loc); err == nil {
+				end := time.Date(day.Year(), day.Month(), day.Day(), 23, 59, 59, 999999999, day.Location())
+				start := time.Date(day.Year(), day.Month(), day.Day(), 0, 0, 0, 0, day.Location())
+				query = query.Where(col+" BETWEEN ? AND ?", start, end)
+			}
 		case "starts_with":
 			query = query.Where(col+" ILIKE ?", f.Value.(string)+"%")
 		case "ends_with":

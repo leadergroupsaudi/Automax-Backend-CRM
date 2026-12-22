@@ -73,3 +73,46 @@ func TestUnsupportedOperatorDoesNotNarrowTheQuery(t *testing.T) {
 		t.Errorf("an unsupported operator produced a predicate:\n%s", sql)
 	}
 }
+
+// Nine of the builder's twenty operators had no case in the query. Picking one
+// produced a filter that was logged and dropped, so the report came back with
+// the rows the person had just excluded and nothing said so.
+func TestBuilderOperatorsAllReachTheQuery(t *testing.T) {
+	ctx := withDataSource("users")
+	cases := []struct {
+		operator string
+		value    any
+		want     string
+	}{
+		{"greater_than", 5, "users.created_at >"},
+		{"less_than", 5, "users.created_at <"},
+		{"greater_than_or_equal", 5, "users.created_at >="},
+		{"less_than_or_equal", 5, "users.created_at <="},
+		{"after", "2026-01-01", "users.created_at >"},
+		{"before", "2026-01-01", "users.created_at <"},
+		{"on_date", "2026-01-01", "users.created_at BETWEEN"},
+	}
+	for _, c := range cases {
+		sql := reportSQLFor(t, ctx, []models.ReportFilterConfig{{Field: "created_at", Operator: c.operator, Value: c.value}})
+		if !strings.Contains(sql, c.want) {
+			t.Errorf("operator %q did not reach the query (want %q):\n%s", c.operator, c.want, sql)
+		}
+	}
+}
+
+// "Does not contain" and "is none of" have to keep the rows where the column
+// is empty: an empty column contains nothing and is none of anything, so
+// excluding it would lose every unfilled row.
+func TestNegativeOperatorsKeepEmptyRows(t *testing.T) {
+	ctx := withDataSource("users")
+
+	sql := reportSQLFor(t, ctx, []models.ReportFilterConfig{{Field: "email", Operator: "not_contains", Value: "@leader"}})
+	if !strings.Contains(sql, "IS NULL OR") || !strings.Contains(sql, "NOT ILIKE") {
+		t.Errorf("not_contains dropped the rows with no value:\n%s", sql)
+	}
+
+	sql = reportSQLFor(t, ctx, []models.ReportFilterConfig{{Field: "email", Operator: "not_in", Value: []string{"a@b.c"}}})
+	if !strings.Contains(sql, "IS NULL OR") || !strings.Contains(sql, "NOT IN") {
+		t.Errorf("not_in dropped the rows with no value:\n%s", sql)
+	}
+}
