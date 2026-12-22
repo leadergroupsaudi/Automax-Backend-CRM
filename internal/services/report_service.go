@@ -274,8 +274,14 @@ func (s *reportService) DuplicateReport(ctx context.Context, id uuid.UUID, userI
 	return s.GetReport(ctx, duplicate.ID, userID)
 }
 
+// ErrUnsupportedDataSource is returned when no query handler is registered for
+// the requested data source. It is the authority on which sources exist, so
+// callers translate it into a 400 rather than a 500: the request named
+// something the server does not serve, which is the caller's mistake.
+var ErrUnsupportedDataSource = errors.New("unsupported data source")
+
 // dispatchQuery resolves the handler for dataSource and runs it.
-// This is the single place that returns "unsupported data source".
+// This is the single place that returns ErrUnsupportedDataSource.
 func (s *reportService) dispatchQuery(
 	ctx context.Context,
 	dataSource string,
@@ -285,7 +291,7 @@ func (s *reportService) dispatchQuery(
 ) ([]map[string]interface{}, int64, error) {
 	handler, ok := s.queryHandlers[dataSource]
 	if !ok {
-		return nil, 0, fmt.Errorf("unsupported data source: %q", dataSource)
+		return nil, 0, fmt.Errorf("%w: %q", ErrUnsupportedDataSource, dataSource)
 	}
 	return handler(ctx, filters, sorting, page, limit)
 }

@@ -618,6 +618,15 @@ func (r *reportRepository) applyFilters(ctx context.Context, query *gorm.DB, fil
 		if col == "" {
 			continue // silently skip; handled by the query function directly (e.g. subquery filters)
 		}
+		// The builder offers these as "Is empty" / "Is not empty"; the query
+		// speaks SQL. Both spellings are accepted here so a report saved with
+		// either keeps working.
+		switch f.Operator {
+		case "is_empty":
+			f.Operator = "is_null"
+		case "is_not_empty":
+			f.Operator = "is_not_null"
+		}
 		// is_null / is_not_null are the only operators that legitimately carry no value, so they
 		// must be exempt from the nil-value guard below - otherwise they are silently dropped and
 		// the filter is a no-op.
@@ -668,6 +677,10 @@ func (r *reportRepository) applyFilters(ctx context.Context, query *gorm.DB, fil
 					query = query.Where(col+" BETWEEN ? AND ?", from, to)
 				}
 			}
+		default:
+			// A filter the query cannot express is worse than no filter: the
+			// caller gets rows it asked to exclude and nothing says so.
+			log.Println("skipping unsupported filter operator:", f.Operator, "for field:", f.Field)
 		}
 	}
 

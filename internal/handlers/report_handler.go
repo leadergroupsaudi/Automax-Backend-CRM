@@ -60,7 +60,24 @@ var incidentDataSources = map[string]bool{
 //
 // Returns the enriched filters and context. Super admins bypass all scoping
 // unless RESTRICT_ADMIN_SCOPE=true.
+// reportQueryError turns a failure from a report query into a response. A data
+// source the server does not serve is the caller naming something that does not
+// exist, so it answers 400; everything else is ours and answers 500.
+func reportQueryError(c *fiber.Ctx, err error) error {
+	if errors.Is(err, services.ErrUnsupportedDataSource) {
+		return utils.ErrorResponse(c, fiber.StatusBadRequest, err.Error())
+	}
+	return utils.InternalErrorResponse(c, err, i18n.T(c.UserContext(), "internal_server_error"))
+}
+
 func (h *ReportHandler) injectReportScope(c *fiber.Ctx, ctx context.Context, dataSource string, filters []models.ReportFilterConfig) ([]models.ReportFilterConfig, context.Context) {
+	// The data source rides along before any early return. applyFilters uses it
+	// to pick the allowed-fields map, and falls back to the incident map when it
+	// is absent - so a report on any other source silently loses every filter it
+	// was given. Setting it here means the four paths that filter cannot forget
+	// it; two of them already had.
+	ctx = cstmContext.WithReportDataSource(ctx, dataSource)
+
 	if !strings.EqualFold(strings.TrimSpace(os.Getenv("RESTRICT_REPORT_SCOPE")), "true") {
 		return filters, ctx
 	}
@@ -399,7 +416,7 @@ func (h *ReportHandler) ExecuteReport(c *fiber.Ctx) error {
 	req.Filters = scopedFilters
 	result, err := h.service.ExecuteReport(ctx, id, &req, userID)
 	if err != nil {
-		return utils.InternalErrorResponse(c, err, i18n.T(c.UserContext(), "internal_server_error"))
+		return reportQueryError(c, err)
 	}
 
 	return utils.SuccessResponse(c, fiber.StatusOK, i18n.T(c.UserContext(), "report_executed"), result)
@@ -414,12 +431,11 @@ func (h *ReportHandler) PreviewReport(c *fiber.Ctx) error {
 	if req.DataSource == "" {
 		return utils.ErrorResponse(c, fiber.StatusBadRequest, i18n.T(c.UserContext(), "data_source_required"))
 	}
-
 	scopedFilters, ctx := h.injectReportScope(c, c.UserContext(), req.DataSource, req.Config.Filters)
 	req.Config.Filters = scopedFilters
 	result, err := h.service.PreviewReport(ctx, &req)
 	if err != nil {
-		return utils.InternalErrorResponse(c, err, i18n.T(c.UserContext(), "internal_server_error"))
+		return reportQueryError(c, err)
 	}
 
 	return utils.SuccessResponse(c, fiber.StatusOK, i18n.T(c.UserContext(), "preview_generated"), result)
@@ -449,12 +465,11 @@ func (h *ReportHandler) QueryReport(c *fiber.Ctx) error {
 
 	scopedFilters, ctx := h.injectReportScope(c, c.UserContext(), req.DataSource, req.Filters)
 	req.Filters = scopedFilters
-	ctx = cstmContext.WithReportDataSource(ctx, req.DataSource)
 	ctx = cstmContext.WithReportColumns(ctx, req.Columns)
 	ctx = cstmContext.WithReportTimezone(ctx, req.Timezone)
 	result, err := h.service.QueryReport(ctx, &req)
 	if err != nil {
-		return utils.InternalErrorResponse(c, err, i18n.T(c.UserContext(), "internal_server_error"))
+		return reportQueryError(c, err)
 	}
 
 	return c.JSON(result)
@@ -480,12 +495,11 @@ func (h *ReportHandler) ExportReport(c *fiber.Ctx) error {
 	}
 	scopedFilters, ctx := h.injectReportScope(c, c.UserContext(), req.DataSource, req.Filters)
 	req.Filters = scopedFilters
-	ctx = cstmContext.WithReportDataSource(ctx, req.DataSource)
 	ctx = cstmContext.WithReportColumns(ctx, req.Columns)
 	ctx = cstmContext.WithReportTimezone(ctx, tz)
 	data, filename, contentType, err := h.service.ExportReport(ctx, &req)
 	if err != nil {
-		return utils.InternalErrorResponse(c, err, i18n.T(c.UserContext(), "internal_server_error"))
+		return reportQueryError(c, err)
 	}
 
 	c.Set("Content-Type", contentType)

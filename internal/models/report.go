@@ -145,7 +145,10 @@ type ReportExecuteRequest struct {
 
 // ReportExportRequest is used for exporting reports
 type ReportExportRequest struct {
-	DataSource string               `json:"data_source" validate:"required,oneof=incidents action_logs users users_performance performance_department performance_closure performance_sla performance_channel workflows departments locations classifications request logs locations_by_count classifications_by_count departments_by_count classifications_by_status locations_by_status requests"`
+	// No enum here on purpose: the registered query handlers are the list of
+	// data sources, and a copy of that list in a struct tag goes stale the
+	// moment one is added. dispatchQuery rejects anything it cannot serve.
+	DataSource string               `json:"data_source" validate:"required"`
 	Columns    []ColumnField        `json:"columns" validate:"required,min=1"`
 	Filters    []ReportFilterConfig `json:"filters"`
 	Sorting    []ReportSortConfig   `json:"sorting"`
