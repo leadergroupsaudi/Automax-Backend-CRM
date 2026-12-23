@@ -322,3 +322,41 @@ func TestAggregateGroupsThatAreNotIdsAreLeftAlone(t *testing.T) {
 		t.Errorf("group is %q (id %q), want it untouched", got[0].Group, got[0].GroupID)
 	}
 }
+
+// A group that is a LINK is labelled by the record's subject. The pair the
+// repository returns for a linked record is {reference, subject} rather than
+// {name, name_ar}, so the general flattening — first of a bilingual pair —
+// produced a chart of references: TERR-0004 where "Central Region" was meant.
+func TestLinkGroupsAreNamedByTheirSubject(t *testing.T) {
+	named, unnamed := uuid.New(), uuid.New()
+	repo := &reportNameRepo{
+		states: map[uuid.UUID][2]string{}, users: map[uuid.UUID]string{},
+		bodies: map[uuid.UUID][2]string{},
+		subjects: map[uuid.UUID][2]string{
+			named: {"TERR-0004", "Central Region"},
+			// A record saved without a subject still has to be called
+			// something, and its reference is the only thing left.
+			unnamed: {"TERR-0009", "   "},
+		},
+	}
+	s := &reportService{platformRecords: repo}
+
+	got := s.platformNameGroups(context.Background(), &models.PlatformRecordFilter{}, "territory",
+		map[string]models.PlatformFieldDef{
+			"territory": {Key: "territory", Kind: models.PlatformKindLink},
+		},
+		[]repository.PlatformAggregateRow{
+			{Group: named.String(), Count: 3},
+			{Group: unnamed.String(), Count: 1},
+		})
+
+	if got[0].Group != "Central Region" {
+		t.Errorf("group is %q, want the subject %q", got[0].Group, "Central Region")
+	}
+	if got[0].GroupID != named.String() {
+		t.Errorf("group id is %q, want the record's id", got[0].GroupID)
+	}
+	if got[1].Group != "TERR-0009" {
+		t.Errorf("a subjectless record is %q, want its reference", got[1].Group)
+	}
+}

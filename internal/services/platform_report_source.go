@@ -674,7 +674,7 @@ func (s *reportService) platformNameGroups(
 	case models.PlatformKindOrgUnit:
 		names = platformFlatten(s.platformRecords.BodyNames(ctx, ids))
 	case models.PlatformKindLink:
-		names = platformFlatten(s.platformRecords.SubjectsByID(ctx, scope, ids))
+		names = platformSubjects(s.platformRecords.SubjectsByID(ctx, scope, ids))
 	default:
 		return out
 	}
@@ -690,6 +690,30 @@ func (s *reportService) platformNameGroups(
 		} else {
 			out[i].Group = platformReportUnresolved
 		}
+	}
+	return out
+}
+
+// platformSubjects labels a linked record by its SUBJECT — the words somebody
+// typed — and by its reference only when there is no subject.
+//
+// It cannot be platformFlatten. That one keeps the first of a bilingual pair,
+// and SubjectsByID does not return one: its pair is {reference, subject}, so
+// flattening it labelled every group with a reference. A chart of territories
+// then read TERR-0004, TERR-0005, TERR-0006 — correct, unhelpful, and
+// indistinguishable at a glance from a chart that had resolved nothing.
+func platformSubjects(pairs map[uuid.UUID][2]string, err error) map[uuid.UUID]string {
+	if err != nil {
+		log.Printf("report aggregate: resolving group subjects failed: %v", err)
+		return nil
+	}
+	out := make(map[uuid.UUID]string, len(pairs))
+	for id, pair := range pairs {
+		if subject := strings.TrimSpace(pair[1]); subject != "" {
+			out[id] = subject
+			continue
+		}
+		out[id] = pair[0]
 	}
 	return out
 }
