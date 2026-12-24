@@ -184,6 +184,7 @@ func RegisterPlatformCapabilities() {
 	RegisterCapability(NewPlatformCompletionRollupCapability())
 	RegisterCapability(NewPlatformPrimaryAssignmentCapability())
 	RegisterCapability(NewPlatformStampOnCreateCapability())
+	RegisterCapability(NewPlatformTrackerItemCapability())
 	RegisterCapability(NewPlatformDueWarningCapability())
 	RegisterCapability(NewPlatformDueEscalationCapability())
 	RegisterCapability(NewPlatformLateReasonCapability())

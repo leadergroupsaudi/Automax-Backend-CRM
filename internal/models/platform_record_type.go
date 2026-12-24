@@ -770,3 +770,12 @@ func platformUUIDText(id *uuid.UUID) string {
 	}
 	return id.String()
 }
+
+// PlatformTrackerItemCapability marks a record type whose records are
+// FOLLOW-UPS: work somebody has committed to do by a date, which belongs in
+// the one list that crosses every register.
+//
+// The key lives here, rather than beside the capability that implements it,
+// because the CRM seed has to write it and package database cannot import
+// package services.
+const PlatformTrackerItemCapability = "tracker_item"

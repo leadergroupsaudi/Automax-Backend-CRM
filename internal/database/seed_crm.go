@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"slices"
 	"sort"
 	"strings"
 
@@ -287,6 +288,92 @@ func crmRepairFieldConfigWhenEnabled(db *gorm.DB, crmEnabled, engineEnabled bool
 	if narrowed > 0 {
 		log.Printf("CRM: %d link type(s) narrowed to one link per record", narrowed)
 	}
+	marked, err := crmConvergeTrackerItems(db)
+	if err != nil {
+		log.Printf("Warning: could not mark the CRM follow-up types: %v", err)
+		return
+	}
+	if marked > 0 {
+		log.Printf("CRM: %d record type(s) now feed the follow-up list", marked)
+	}
+}
+
+// crmTrackerItemTypeKeys are the registers whose records are FOLLOW-UPS: work
+// somebody has committed to do by a date.
+//
+// Opportunity and Campaign are deliberately absent though both carry a due
+// date. An opportunity's is its Expected Closing Date and a campaign's is its
+// End Date — a forecast and a schedule, neither of which anybody promised to
+// act on. Putting them in a salesperson's follow-up list would bury the four
+// below in dates nobody owes.
+//
+// A deployment that disagrees does not need a code change: the list is read
+// from each type's capabilities, so enabling tracker_item on Opportunity in
+// the type designer adds it.
+var crmTrackerItemTypeKeys = []string{
+	crmTaskTypeKey,    // Due Date
+	crmMeetingTypeKey, // Start
+	crmCallLogTypeKey, // Follow-up Date
+	crmLeadTypeKey,    // Next Follow-up Date
+}
+
+// crmConvergeTrackerItems enables tracker_item on the follow-up registers of a
+// database seeded before the capability existed, and returns how many it
+// marked.
+//
+// It runs every boot rather than inside the seed, for the reason the field
+// repair above gives: seedCRM writes a step marker and never runs again, so a
+// correction made there reaches new databases only. This one has to reach the
+// deployments already running — they are the ones whose "Follow-ups" page
+// answers nothing.
+//
+// It ADDS to the capability list rather than replacing it: a type may carry a
+// due_warning configuration an operator has tuned, and a seed that overwrote
+// it would undo that silently.
+func crmConvergeTrackerItems(db *gorm.DB) (int, error) {
+	var types []models.PlatformRecordType
+	if err := db.Where("key IN ? AND deleted_at IS NULL", crmTrackerItemTypeKeys).Find(&types).Error; err != nil {
+		return 0, fmt.Errorf("read the CRM follow-up types: %w", err)
+	}
+	marked := 0
+	for _, t := range types {
+		var entries []map[string]any
+		raw := strings.TrimSpace(string(t.Capabilities))
+		if raw == "" {
+			raw = "[]"
+		}
+		if err := json.Unmarshal([]byte(raw), &entries); err != nil {
+			// Left alone rather than rewritten: a capability list that does
+			// not parse is a configuration problem of its own, and replacing
+			// it here would destroy whatever it was trying to say.
+			log.Printf("Warning: CRM: capabilities of %q do not parse, not marking it as a follow-up type: %v", t.Key, err)
+			continue
+		}
+		if slices.ContainsFunc(entries, func(e map[string]any) bool {
+			key, _ := e["key"].(string)
+			return key == models.PlatformTrackerItemCapability
+		}) {
+			continue
+		}
+		// First, so it reads as what the type IS before what it does. The
+		// empty config is the house shape every capability entry carries,
+		// pinned by TestCRMCapabilitiesUseTheKeyConfigShape — this one takes
+		// no configuration, and says so rather than omitting the key.
+		entries = append([]map[string]any{{
+			"key":    models.PlatformTrackerItemCapability,
+			"config": map[string]any{},
+		}}, entries...)
+		next, err := json.Marshal(entries)
+		if err != nil {
+			return marked, fmt.Errorf("encode capabilities of %q: %w", t.Key, err)
+		}
+		if err := db.Model(&models.PlatformRecordType{}).Where("id = ?", t.ID).
+			Update("capabilities", datatypes.JSON(next)).Error; err != nil {
+			return marked, fmt.Errorf("mark %q as a follow-up type: %w", t.Key, err)
+		}
+		marked++
+	}
+	return marked, nil
 }
 
 // crmConvergeFieldLinkTypes creates the link type behind each single-link
@@ -1073,7 +1160,7 @@ func crmTypeSpecs() []crmTypeSpec {
 		{
 			key: crmLeadTypeKey, name: "Lead", nameAr: "عميل محتمل", icon: "user-plus",
 			prefix: "LEAD", pattern: "LEAD-YYYY-NNNNN",
-			capabilities: `[{"key":"due_warning","config":{"days":[3,1]}}]`,
+			capabilities: `[{"key":"tracker_item","config":{}},{"key":"due_warning","config":{"days":[3,1]}}]`,
 			fields: []crmFieldSpec{
 				{key: "salutation", label: "Salutation", labelAr: "اللقب", kind: drop, required: never, config: crmDropdown([2]string{"mr", "Mr"}, [2]string{"ms", "Ms"}, [2]string{"dr", "Dr"}, [2]string{"eng", "Eng."})},
 				{key: "first_name_en", label: "First Name (EN)", labelAr: "الاسم الأول", kind: text, required: req},
@@ -1278,7 +1365,7 @@ func crmTypeSpecs() []crmTypeSpec {
 		{
 			key: crmTaskTypeKey, name: "Task", nameAr: "مهمة", icon: "check-square",
 			prefix: "TSK", pattern: "TSK-NNNNN",
-			capabilities: `[{"key":"due_warning","config":{"days":[3,1]}}]`,
+			capabilities: `[{"key":"tracker_item","config":{}},{"key":"due_warning","config":{"days":[3,1]}}]`,
 			fields: []crmFieldSpec{
 				{key: "subject_en", label: "Subject", labelAr: "Subject", kind: text, required: req, arUntranslated: true, matrixKey: "subject"},
 				{key: "task_type", label: "Task Type", labelAr: "Task Type", kind: drop, required: never, config: crmDropdown([2]string{"follow_up", "Follow-up"}, [2]string{"to_do", "To-do"}, [2]string{"reminder", "Reminder"}, [2]string{"demo_preparation", "Demo preparation"}, [2]string{"other", "Other"}), help: "Default: Follow-up (not applied by the engine yet).", arUntranslated: true},
@@ -1300,6 +1387,7 @@ func crmTypeSpecs() []crmTypeSpec {
 		{
 			key: crmCallLogTypeKey, name: "Call log", nameAr: "سجل مكالمة", icon: "phone",
 			prefix: "CALL", pattern: "CALL-NNNNN",
+			capabilities: `[{"key":"tracker_item","config":{}}]`,
 			fields: []crmFieldSpec{
 				{key: "call_time", label: "Call Date / Time", labelAr: "Call Date / Time", kind: dateTime, required: req, help: "Default: Now (not applied by the engine yet).", arUntranslated: true},
 				{key: "direction", label: "Direction", labelAr: "Direction", kind: drop, required: req, config: crmDropdown([2]string{"inbound", "Inbound"}, [2]string{"outbound", "Outbound"}), help: "Default: Outbound (not applied by the engine yet).", arUntranslated: true},
@@ -1318,7 +1406,7 @@ func crmTypeSpecs() []crmTypeSpec {
 		{
 			key: crmMeetingTypeKey, name: "Meeting", nameAr: "اجتماع", icon: "calendar",
 			prefix: "MTG", pattern: "MTG-NNNNN",
-			capabilities: `[{"key":"due_warning","config":{"days":[1]}}]`,
+			capabilities: `[{"key":"tracker_item","config":{}},{"key":"due_warning","config":{"days":[1]}}]`,
 			fields: []crmFieldSpec{
 				{key: "subject_en", label: "Subject", labelAr: "Subject", kind: text, required: req, arUntranslated: true, matrixKey: "subject"},
 				{key: "meeting_type", label: "Meeting Type", labelAr: "Meeting Type", kind: drop, required: req, config: crmDropdown([2]string{"meeting", "Meeting"}, [2]string{"demo", "Demo"}, [2]string{"site_visit", "Site Visit"}, [2]string{"presentation", "Presentation"}), help: "Default: Meeting (not applied by the engine yet).", arUntranslated: true},

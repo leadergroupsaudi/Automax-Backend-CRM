@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log"
 	"slices"
 	"sort"
 	"strconv"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"github.com/automax/backend/internal/models"
+	"github.com/automax/backend/internal/services"
 	"github.com/automax/backend/pkg/i18n"
 	"github.com/automax/backend/pkg/utils"
 	"github.com/automax/backend/pkg/validation"
@@ -390,6 +392,42 @@ const (
 	platformTrackerMaxAncestors     = 10
 )
 
+// platformIsTrackerItem says whether a record type's records belong in the
+// cross-register follow-up list.
+//
+// It asks the TYPE, through the tracker_item capability, rather than matching
+// the two type keys this handler used to name. Those keys are an EO pilot's
+// vocabulary; a deployment that seeds any other register — this CRM seeds
+// eleven — had a "Follow-ups" page in its navigation that answered zero
+// records and said nothing about why.
+//
+// The two legacy keys are still accepted so that an EO database which has not
+// yet been marked keeps the list it already had. Marking them is what the
+// seed does; this is what covers the gap between deploying and seeding.
+func platformIsTrackerItem(t models.PlatformRecordType) bool {
+	if t.IsAbstract {
+		return false
+	}
+	if t.Key == platformTrackerAssignmentType || t.Key == platformTrackerTaskType {
+		return true
+	}
+	caps, err := services.CapabilitiesFor(&t)
+	if err != nil {
+		// A malformed or unknown capability is refused loudly everywhere it
+		// matters (saving a record, starting up). Here it must not take the
+		// whole follow-up list down with it: the type is left out, and the
+		// list still answers for every other register.
+		log.Printf("tracker list: reading capabilities of %q failed: %v", t.Key, err)
+		return false
+	}
+	for _, c := range caps {
+		if c.Capability.Key() == services.PlatformTrackerItemKey {
+			return true
+		}
+	}
+	return false
+}
+
 func (h *PlatformRecordHandler) TrackerList(c *fiber.Ctx) error {
 	user, ok, err := platformActor(c)
 	if !ok {
@@ -424,14 +462,15 @@ func (h *PlatformRecordHandler) TrackerList(c *fiber.Ctx) error {
 	var stageTypeID *uuid.UUID
 	for _, t := range types {
 		typeByID[t.ID] = t
-		switch t.Key {
-		case platformTrackerAssignmentType, platformTrackerTaskType:
-			if len(tf.RecordTypeKey) == 0 || slices.Contains(tf.RecordTypeKey, t.Key) {
-				itemTypes = append(itemTypes, t.ID.String())
-			}
-		case platformTrackerStageType:
+		if t.Key == platformTrackerStageType {
 			id := t.ID
 			stageTypeID = &id
+		}
+		if !platformIsTrackerItem(t) {
+			continue
+		}
+		if len(tf.RecordTypeKey) == 0 || slices.Contains(tf.RecordTypeKey, t.Key) {
+			itemTypes = append(itemTypes, t.ID.String())
 		}
 	}
 	if len(itemTypes) == 0 {
