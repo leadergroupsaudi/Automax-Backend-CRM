@@ -39,12 +39,24 @@ type ReportTemplateService interface {
 type reportTemplateService struct {
 	templateRepo repository.ReportTemplateRepository
 	reportRepo   repository.ReportRepository
+	// rows is the report service's own data-source dispatch. The renderer
+	// used to carry a second copy as a switch over six legacy sources, which
+	// meant every record type reached its default case and a branded export
+	// answered "unsupported data source" - for exactly the registers this
+	// deployment reports on. Nil falls back to that switch, so a caller that
+	// has not been rewired keeps working.
+	rows ReportRowSource
 }
 
-func NewReportTemplateService(templateRepo repository.ReportTemplateRepository, reportRepo repository.ReportRepository) ReportTemplateService {
+func NewReportTemplateService(
+	templateRepo repository.ReportTemplateRepository,
+	reportRepo repository.ReportRepository,
+	rows ReportRowSource,
+) ReportTemplateService {
 	return &reportTemplateService{
 		templateRepo: templateRepo,
 		reportRepo:   reportRepo,
+		rows:         rows,
 	}
 }
 
@@ -267,22 +279,7 @@ func (s *reportTemplateService) GenerateReport(ctx context.Context, req *models.
 	}
 
 	limit := 10000 // Max records for export
-	switch req.DataSource {
-	case "incidents":
-		data, _, err = s.reportRepo.ExecuteIncidentQuery(ctx, req.Filters, sorting, 1, limit)
-	case "users":
-		data, _, err = s.reportRepo.ExecuteUserQuery(ctx, req.Filters, sorting, 1, limit)
-	case "workflows":
-		data, _, err = s.reportRepo.ExecuteWorkflowQuery(ctx, req.Filters, sorting, 1, limit)
-	case "departments":
-		data, _, err = s.reportRepo.ExecuteDepartmentQuery(ctx, req.Filters, sorting, 1, limit)
-	case "locations":
-		data, _, err = s.reportRepo.ExecuteLocationQuery(ctx, req.Filters, sorting, 1, limit)
-	case "classifications":
-		data, _, err = s.reportRepo.ExecuteClassificationQuery(ctx, req.Filters, sorting, 1, limit)
-	default:
-		return nil, "", "", errors.New("unsupported data source")
-	}
+	data, err = s.fetchTemplateRows(ctx, req.DataSource, req.Filters, sorting, limit)
 
 	if err != nil {
 		return nil, "", "", fmt.Errorf("failed to fetch data: %w", err)
@@ -329,22 +326,9 @@ func (s *reportTemplateService) PreviewTemplate(ctx context.Context, template *m
 		limit = 10
 	}
 
-	switch dataSource {
-	case "incidents":
-		data, _, err = s.reportRepo.ExecuteIncidentQuery(ctx, nil, nil, 1, limit)
-	case "users":
-		data, _, err = s.reportRepo.ExecuteUserQuery(ctx, nil, nil, 1, limit)
-	case "workflows":
-		data, _, err = s.reportRepo.ExecuteWorkflowQuery(ctx, nil, nil, 1, limit)
-	case "departments":
-		data, _, err = s.reportRepo.ExecuteDepartmentQuery(ctx, nil, nil, 1, limit)
-	case "locations":
-		data, _, err = s.reportRepo.ExecuteLocationQuery(ctx, nil, nil, 1, limit)
-	case "classifications":
-		data, _, err = s.reportRepo.ExecuteClassificationQuery(ctx, nil, nil, 1, limit)
-	default:
-		return nil, errors.New("unsupported data source")
-	}
+	// The same dispatch the generate path uses. A preview that cannot show a
+	// record type is a layout builder nobody can design a CRM report in.
+	data, err = s.fetchTemplateRows(ctx, dataSource, nil, nil, limit)
 
 	if err != nil {
 		return nil, err
@@ -367,6 +351,11 @@ func (s *reportTemplateService) generatePDFFromTemplate(template *models.Templat
 	}
 
 	pdf := gofpdf.New(orientation, "mm", pageSize, "")
+
+	// "Page 1 of {total}" printed the placeholder literally, because the total
+	// is not known until the last page is laid out. gofpdf solves exactly this:
+	// it substitutes the alias everywhere in the document at output time.
+	pdf.AliasNbPages("{total}")
 
 	// Set margins
 	marginLeft := template.PageSettings.MarginLeft
@@ -615,6 +604,49 @@ func (s *reportTemplateService) renderImageElement(pdf *gofpdf.Fpdf, element *mo
 	pdf.ImageOptions(imageName, x, y, width, height, false, gofpdf.ImageOptions{}, 0, "")
 }
 
+// fitCellText shortens a string until it fits a table cell, measured in the
+// PDF's OWN font metrics.
+//
+// It used to be guessed at two millimetres a character, with a separate
+// twenty-character cut-off for headings. At the eight-point Arial these
+// tables are set in, a character averages nearer 1.4mm, so the guess threw
+// away roughly a third of every cell: a 26mm column showed "OPP-2026-0..."
+// where "OPP-2026-00005" fits with room to spare, and a reference that cannot
+// be read is a row nobody can look up.
+//
+// gofpdf measures in the current font, so this is correct for whatever size
+// and family the style asked for, rather than correct for one of them.
+func fitCellText(pdf *gofpdf.Fpdf, text string, width float64) string {
+	// The cell's own left and right padding, which the text may not occupy.
+	usable := width - 2
+	if usable <= 0 || text == "" {
+		return text
+	}
+	if pdf.GetStringWidth(text) <= usable {
+		return text
+	}
+
+	ellipsis := "..."
+	room := usable - pdf.GetStringWidth(ellipsis)
+	if room <= 0 {
+		return ""
+	}
+	// Trimmed by runes, so a multi-byte character is never cut in half - the
+	// Arabic and the accented Latin in this data would otherwise render as
+	// replacement glyphs.
+	runes := []rune(text)
+	for len(runes) > 0 {
+		runes = runes[:len(runes)-1]
+		if pdf.GetStringWidth(string(runes)) <= room {
+			break
+		}
+	}
+	if len(runes) == 0 {
+		return ""
+	}
+	return string(runes) + ellipsis
+}
+
 func (s *reportTemplateService) renderTableElement(pdf *gofpdf.Fpdf, element *models.TemplateElement, data []map[string]interface{}, x, y, pageWidth, marginLeft float64) {
 	contentJSON, _ := json.Marshal(element.Content)
 	var content models.TableContent
@@ -706,10 +738,7 @@ func (s *reportTemplateService) renderTableElement(pdf *gofpdf.Fpdf, element *mo
 			if col.Alignment != "" {
 				align = strings.ToUpper(col.Alignment[:1])
 			}
-			label := col.Label
-			if len(label) > 20 {
-				label = label[:17] + "..."
-			}
+			label := fitCellText(pdf, col.Label, colWidths[i])
 			pdf.CellFormat(colWidths[i], rowHeight, label, "1", 0, align, true, 0, "")
 		}
 		pdf.Ln(-1)
@@ -778,10 +807,7 @@ func (s *reportTemplateService) renderTableElement(pdf *gofpdf.Fpdf, element *mo
 					if col.Alignment != "" {
 						align = strings.ToUpper(col.Alignment[:1])
 					}
-					label := col.Label
-					if len(label) > 20 {
-						label = label[:17] + "..."
-					}
+					label := fitCellText(pdf, col.Label, colWidths[i])
 					pdf.CellFormat(colWidths[i], rowHeight, label, "1", 0, align, true, 0, "")
 				}
 				pdf.Ln(-1)
@@ -811,14 +837,7 @@ func (s *reportTemplateService) renderTableElement(pdf *gofpdf.Fpdf, element *mo
 				val = formatCellValue(col.Field, col.Format, v)
 			}
 
-			// Truncate if too long
-			maxLen := int(colWidths[i] / 2)
-			if maxLen < 10 {
-				maxLen = 10
-			}
-			if len(val) > maxLen {
-				val = val[:maxLen-3] + "..."
-			}
+			val = fitCellText(pdf, val, colWidths[i])
 
 			align := "L"
 			if col.Alignment != "" {
@@ -1486,5 +1505,48 @@ func createBasicTemplate(dataSource string, overrides *models.TemplateOverrides)
 				},
 			},
 		},
+	}
+}
+
+// fetchTemplateRows reads one data source's rows for the renderer.
+//
+// It prefers the report service's dispatch, which knows the hand-written
+// sources AND every seeded record type. The switch below is the renderer's
+// original six-case list, kept only for a caller that constructed this
+// service without a row source; it answers "unsupported data source" for
+// anything else, which is what the whole generate path used to do.
+func (s *reportTemplateService) fetchTemplateRows(
+	ctx context.Context,
+	dataSource string,
+	filters []models.ReportFilterConfig,
+	sorting *models.ReportSortConfig,
+	limit int,
+) ([]map[string]interface{}, error) {
+	if s.rows != nil {
+		rows, _, err := s.rows.FetchRows(ctx, dataSource, filters, sorting, 1, limit)
+		return rows, err
+	}
+
+	switch dataSource {
+	case "incidents":
+		rows, _, err := s.reportRepo.ExecuteIncidentQuery(ctx, filters, sorting, 1, limit)
+		return rows, err
+	case "users":
+		rows, _, err := s.reportRepo.ExecuteUserQuery(ctx, filters, sorting, 1, limit)
+		return rows, err
+	case "workflows":
+		rows, _, err := s.reportRepo.ExecuteWorkflowQuery(ctx, filters, sorting, 1, limit)
+		return rows, err
+	case "departments":
+		rows, _, err := s.reportRepo.ExecuteDepartmentQuery(ctx, filters, sorting, 1, limit)
+		return rows, err
+	case "locations":
+		rows, _, err := s.reportRepo.ExecuteLocationQuery(ctx, filters, sorting, 1, limit)
+		return rows, err
+	case "classifications":
+		rows, _, err := s.reportRepo.ExecuteClassificationQuery(ctx, filters, sorting, 1, limit)
+		return rows, err
+	default:
+		return nil, errors.New("unsupported data source")
 	}
 }

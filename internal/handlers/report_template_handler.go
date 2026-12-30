@@ -1,9 +1,11 @@
 package handlers
 
 import (
+	"context"
 	"strconv"
 
 	"github.com/automax/backend/internal/models"
+	"github.com/automax/backend/internal/repository"
 	"github.com/automax/backend/internal/services"
 	"github.com/automax/backend/pkg/constants"
 	cstmContext "github.com/automax/backend/pkg/context"
@@ -15,12 +17,42 @@ import (
 
 type ReportTemplateHandler struct {
 	templateService services.ReportTemplateService
+	// userRepo resolves the caller so a generated report can be scoped to
+	// what they are allowed to see. A record type's rows are refused outright
+	// without a scope, so a renderer with no way to build one could only ever
+	// render the legacy sources.
+	userRepo repository.UserRepository
 }
 
-func NewReportTemplateHandler(templateService services.ReportTemplateService) *ReportTemplateHandler {
+func NewReportTemplateHandler(
+	templateService services.ReportTemplateService,
+	userRepo repository.UserRepository,
+) *ReportTemplateHandler {
 	return &ReportTemplateHandler{
 		templateService: templateService,
+		userRepo:        userRepo,
 	}
+}
+
+// withTemplateReportScope attaches the caller's row-level visibility, built by
+// the same platformScopeFilter the register uses, so a branded export shows
+// exactly the rows its reader could have seen in the register itself.
+func (h *ReportTemplateHandler) withTemplateReportScope(c *fiber.Ctx, ctx context.Context, dataSource string) context.Context {
+	ctx = cstmContext.WithReportDataSource(ctx, dataSource)
+	if h.userRepo == nil {
+		return ctx
+	}
+	userID, ok := c.Locals(constants.ContextKeys.UserID).(uuid.UUID)
+	if !ok {
+		return ctx
+	}
+	user, err := h.userRepo.FindByIDWithRelations(c.UserContext(), userID)
+	if err != nil || user == nil {
+		return ctx
+	}
+	scope := &models.PlatformRecordFilter{}
+	platformScopeFilter(scope, user)
+	return cstmContext.WithPlatformReportScope(ctx, scope)
 }
 
 // CreateTemplate creates a new report template
@@ -165,6 +197,7 @@ func (h *ReportTemplateHandler) GenerateReport(c *fiber.Ctx) error {
 	userID := c.Locals(constants.ContextKeys.UserID).(uuid.UUID)
 
 	ctx := cstmContext.WithReportTimezone(c.UserContext(), req.Timezone)
+	ctx = h.withTemplateReportScope(c, ctx, req.DataSource)
 	data, filename, contentType, err := h.templateService.GenerateReport(ctx, &req, userID)
 	if err != nil {
 		return utils.InternalErrorResponse(c, err, i18n.T(c.UserContext(), "internal_server_error"))
@@ -193,7 +226,8 @@ func (h *ReportTemplateHandler) PreviewTemplate(c *fiber.Ctx) error {
 		req.Limit = 10
 	}
 
-	data, err := h.templateService.PreviewTemplate(c.UserContext(), &req.Template, req.DataSource, req.Limit)
+	ctx := h.withTemplateReportScope(c, c.UserContext(), req.DataSource)
+	data, err := h.templateService.PreviewTemplate(ctx, &req.Template, req.DataSource, req.Limit)
 	if err != nil {
 		return utils.InternalErrorResponse(c, err, i18n.T(c.UserContext(), "internal_server_error"))
 	}

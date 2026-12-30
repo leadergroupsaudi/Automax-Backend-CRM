@@ -1359,6 +1359,10 @@ func Seed(db *gorm.DB, cfg *config.Config) error {
 	crmRepairFieldConfigWhenEnabled(db, cfg.CRM.Enabled, cfg.PlatformEngine.Enabled)
 	crmSeedPermissionsWhenEnabled(db, cfg.CRM.Enabled, cfg.PlatformEngine.Enabled)
 	crmBrandDefaultSettingsWhenEnabled(db, cfg.CRM.Enabled)
+	// The report library runs last of the CRM block: it reads the record
+	// types' field labels and their workflow states, so both have to exist.
+	seedCRMReportsWhenEnabled(db, cfg.CRM.Enabled, cfg.PlatformEngine.Enabled)
+	seedCRMReportLayoutsWhenEnabled(db, cfg.CRM.Enabled, cfg.PlatformEngine.Enabled)
 	seedPlatformDirDrfWhenEnabled(db, eoPilot)
 
 	// KPI Owner and L1 Reviewer — global roles used by the KPI Workflow's

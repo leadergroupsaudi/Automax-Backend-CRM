@@ -32,6 +32,7 @@ type ReportService interface {
 	// Called from the platform wiring block, which runs after this service is
 	// built; with it unset, a record type is not a data source.
 	SetPlatformSource(records repository.PlatformRecordRepository, types repository.PlatformRecordTypeRepository)
+	HideLegacyDataSources()
 
 	// AggregateReport answers one grouped question about a record type: how
 	// many records per group, and the metric over them. It is what a
@@ -55,6 +56,31 @@ type ReportService interface {
 
 	// Metadata
 	GetDataSources(ctx context.Context) []models.DataSourceInfo
+
+	// FetchRows runs one data source's query through the service's own
+	// dispatch - the hand-written sources and every record type alike. It is
+	// exported for the TEMPLATE renderer, which previously carried a second
+	// copy of that dispatch as a six-case switch and so could render a
+	// branded PDF of an incident but not of any record type.
+	FetchRows(
+		ctx context.Context,
+		dataSource string,
+		filters []models.ReportFilterConfig,
+		sorting *models.ReportSortConfig,
+		page, limit int,
+	) ([]map[string]interface{}, int64, error)
+}
+
+// ReportRowSource is FetchRows alone, for a caller that renders rows and has
+// no business with the rest of the report service. reportService satisfies it.
+type ReportRowSource interface {
+	FetchRows(
+		ctx context.Context,
+		dataSource string,
+		filters []models.ReportFilterConfig,
+		sorting *models.ReportSortConfig,
+		page, limit int,
+	) ([]map[string]interface{}, int64, error)
 }
 
 // queryHandlerFn is the unified signature all data-source handlers must satisfy.
@@ -82,6 +108,12 @@ type reportService struct {
 	// engine is switched off.
 	platformRecords repository.PlatformRecordRepository
 	platformTypes   repository.PlatformRecordTypeRepository
+
+	// hideLegacySources withholds the hand-written government sources from the
+	// CATALOGUE. It does not unregister their query handlers: a report saved
+	// against one still runs, which is what keeps this reversible and keeps a
+	// shared codebase honest. All it changes is what the builder OFFERS.
+	hideLegacySources bool
 }
 
 func NewReportService(
@@ -317,6 +349,17 @@ func (s *reportService) dispatchQuery(
 	// a record type. This is the whole of the registration: a type seeded
 	// tomorrow is reportable tomorrow, with no entry added here.
 	return s.platformQuery(ctx, dataSource, filters, sorting, page, limit)
+}
+
+// FetchRows is dispatchQuery, exported. See the interface for why.
+func (s *reportService) FetchRows(
+	ctx context.Context,
+	dataSource string,
+	filters []models.ReportFilterConfig,
+	sorting *models.ReportSortConfig,
+	page, limit int,
+) ([]map[string]interface{}, int64, error) {
+	return s.dispatchQuery(ctx, dataSource, filters, sorting, page, limit)
 }
 
 // firstSorting extracts the first sort config or nil — used by every caller.
@@ -1890,7 +1933,24 @@ func (s *reportService) GetDataSources(ctx context.Context) []models.DataSourceI
 	// The hand-written sources, then every record type the caller may report
 	// on. The second list is derived from the metamodel, so a type seeded
 	// tomorrow appears in the builder tomorrow.
+	if s.hideLegacySources {
+		return s.platformDataSources(ctx)
+	}
 	return append(s.legacyDataSources(), s.platformDataSources(ctx)...)
+}
+
+// HideLegacyDataSources stops the builder offering the twenty hand-written
+// government sources - incidents, action logs, SLA performance and the rest.
+//
+// A CRM has no incidents. Offering a source whose table is empty is worse than
+// offering nothing: the reader cannot tell an empty register from a broken
+// one, and every such tile is a dead end they have to try before learning it.
+//
+// This hides them from the catalogue only. Their query handlers stay
+// registered, so a report saved against one before the switch still runs, and
+// an Automax deployment that never calls this keeps its twenty sources.
+func (s *reportService) HideLegacyDataSources() {
+	s.hideLegacySources = true
 }
 
 func (s *reportService) legacyDataSources() []models.DataSourceInfo {

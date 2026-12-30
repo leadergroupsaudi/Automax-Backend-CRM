@@ -202,7 +202,7 @@ func main() {
 	incidentService := services.NewIncidentService(incidentRepo, incidentMergeRepo, workflowRepo, workflowService, userRepo, departmentRepo, classificationRepo, locationRepo, rejectionLogRepo, roleRepo, minioStorage, db, wsHub)
 	incidentMergeService := services.NewIncidentMergeService(incidentMergeRepo, incidentRepo, workflowRepo, roleRepo, locationRepo, classificationRepo, db, wsHub)
 	reportService := services.NewReportService(reportRepo, rejectionLogRepo, locationRepo, classificationRepo, workflowRepo, settingsRepo)
-	reportTemplateService := services.NewReportTemplateService(reportTemplateRepo, reportRepo)
+	reportTemplateService := services.NewReportTemplateService(reportTemplateRepo, reportRepo, reportService)
 	applicationLinkService := services.NewApplicationLinkService(applicationLinkRepo)
 	configService := services.NewConfigService(configRepo, cfg)
 	if err := configService.LoadCache(context.Background()); err != nil {
@@ -375,7 +375,7 @@ func main() {
 	incidentMergeHandler := handlers.NewIncidentMergeHandler(incidentMergeService, userRepo)
 	websocketHandler := handlers.NewWebSocketHandler(wsHub)
 	reportHandler := handlers.NewReportHandler(reportService, userRepo)
-	reportTemplateHandler := handlers.NewReportTemplateHandler(reportTemplateService)
+	reportTemplateHandler := handlers.NewReportTemplateHandler(reportTemplateService, userRepo)
 	lookupHandler := handlers.NewLookupHandler(lookupRepo)
 	applicationLinkHandler := handlers.NewApplicationLinkHandler(applicationLinkService, minioStorage)
 	systemAttachmentService := services.NewSystemAttachmentService(db, minioStorage)
@@ -527,6 +527,14 @@ func main() {
 	// registration: the report builder discovers types rather than being told
 	// about each one.
 	reportService.SetPlatformSource(platformRecordRepo, platformTypeRepo)
+
+	// A CRM deployment reports on its own registers, not on the government
+	// sources this codebase also carries. Gated on the CRM flag rather than a
+	// new one: the thing that makes incidents irrelevant here is precisely
+	// that this database was seeded as a CRM.
+	if cfg.CRM.Enabled {
+		reportService.HideLegacyDataSources()
+	}
 
 	// platformFolderOption is nil unless Platform Documenta is enabled; the constructor
 	// skips a nil option, so the default deployment creates records with no

@@ -319,8 +319,13 @@ type DataSourceField struct {
 }
 
 type DataSourceInfo struct {
-	Name    string            `json:"name"`
-	Label   string            `json:"label"`
-	LabelAr string            `json:"label_ar,omitempty"`
-	Fields  []DataSourceField `json:"fields"`
+	Name    string `json:"name"`
+	Label   string `json:"label"`
+	LabelAr string `json:"label_ar,omitempty"`
+	// Icon is the record type's own icon, as the type designer set it, so the
+	// builder's tile for a register matches the register's own badge instead
+	// of falling back to a generic one. Empty for the hand-written sources,
+	// whose icons the client has always carried itself.
+	Icon   string            `json:"icon,omitempty"`
+	Fields []DataSourceField `json:"fields"`
 }

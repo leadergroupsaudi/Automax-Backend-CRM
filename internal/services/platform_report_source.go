@@ -491,6 +491,7 @@ func (s *reportService) platformDataSources(ctx context.Context) []models.DataSo
 			Name:    t.Key,
 			Label:   t.Name,
 			LabelAr: t.NameAr,
+			Icon:    t.Icon,
 			Fields:  platformDataSourceFields(fields),
 		})
 	}
