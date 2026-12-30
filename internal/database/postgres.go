@@ -1359,10 +1359,6 @@ func Seed(db *gorm.DB, cfg *config.Config) error {
 	crmRepairFieldConfigWhenEnabled(db, cfg.CRM.Enabled, cfg.PlatformEngine.Enabled)
 	crmSeedPermissionsWhenEnabled(db, cfg.CRM.Enabled, cfg.PlatformEngine.Enabled)
 	crmBrandDefaultSettingsWhenEnabled(db, cfg.CRM.Enabled)
-	// The report library runs last of the CRM block: it reads the record
-	// types' field labels and their workflow states, so both have to exist.
-	seedCRMReportsWhenEnabled(db, cfg.CRM.Enabled, cfg.PlatformEngine.Enabled)
-	seedCRMReportLayoutsWhenEnabled(db, cfg.CRM.Enabled, cfg.PlatformEngine.Enabled)
 	seedPlatformDirDrfWhenEnabled(db, eoPilot)
 
 	// KPI Owner and L1 Reviewer — global roles used by the KPI Workflow's
@@ -1484,6 +1480,18 @@ func Seed(db *gorm.DB, cfg *config.Config) error {
 		db.Create(&adminUser)
 		db.Model(&adminUser).Association("Roles").Append(&adminRole)
 	}
+
+	// The CRM's report library, its print layouts and its worked example all
+	// belong to a person, and the only person a fresh deployment has is the
+	// super admin created just above. Seeded before this point they were
+	// stamped with the zero uuid - an owner that reads as corruption rather
+	// than as "seeded" - so they run here, after there is somebody to own
+	// them, and still after the record types whose fields and states they
+	// resolve by key.
+	seedCRMReportsWhenEnabled(db, cfg.CRM.Enabled, cfg.PlatformEngine.Enabled)
+	seedCRMReportLayoutsWhenEnabled(db, cfg.CRM.Enabled, cfg.PlatformEngine.Enabled)
+	// Off unless CRM_DEMO_DATA says otherwise - the records in it are invented.
+	seedCRMDemoDataWhenEnabled(db, cfg.CRM.Enabled, cfg.PlatformEngine.Enabled, cfg.CRM.DemoData)
 
 	// Seed default lookup categories
 	seedLookupCategories(db, cfg)

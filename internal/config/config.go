@@ -252,6 +252,19 @@ type GoalManagementConfig struct {
 // types are record types, so there is nothing to put them in.
 type CRMConfig struct {
 	Enabled bool // env: CRM_SEED
+
+	// DemoData adds a worked example to a CRM deployment: eighty-six invented
+	// leads, accounts, contacts, opportunities, calls and tasks, wired to each
+	// other, so the registers and the seeded reports show something on first
+	// boot instead of eight empty tables.
+	//
+	// It is OFF by default and separate from Enabled because the records are
+	// fabrications - people who do not exist, deals that were never bid. That
+	// is exactly what a demo, a sales walkthrough or a developer's machine
+	// wants, and exactly what a real deployment must never be handed: nobody
+	// can tell a seeded "Latifa Al Hamad" from a real lead six months later
+	// without reading the seed.
+	DemoData bool // env: CRM_DEMO_DATA
 }
 
 // PlatformEngineConfig gates the Executive Office record platform's SEED. The
@@ -741,7 +754,8 @@ func Load() *Config {
 			Enabled: getEnvAsBool("GOAL_MANAGEMENT", false),
 		},
 		CRM: CRMConfig{
-			Enabled: getEnvAsBool("CRM_SEED", false),
+			Enabled:  getEnvAsBool("CRM_SEED", false),
+			DemoData: getEnvAsBool("CRM_DEMO_DATA", false),
 		},
 		PlatformEngine: PlatformEngineConfig{
 			Enabled:               getEnvAsBool("PLATFORM_ENGINE", false),
