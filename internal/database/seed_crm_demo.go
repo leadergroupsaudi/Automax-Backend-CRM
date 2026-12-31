@@ -31,17 +31,25 @@ import (
 // because six months on nobody can tell a seeded lead from a real one without
 // reading this file.
 //
-// The data itself lives in seed_crm_demo.json, generated from a development
-// database. Two kinds of value in it are NOT literal:
+// The data itself lives in seed_crm_demo.json. The spread in it is chosen,
+// not sampled: every stage of the pipeline is occupied, the deals sit on
+// eight different accounts and close across six months, and the leads thin
+// out from new through qualified the way a funnel does. A worked example
+// where one account holds every deal and they all close on the same day
+// demonstrates that the reports run, not that they say anything.
+//
+// Three kinds of value in the file are NOT literal:
 //
 //   - "@ref:LEAD-2026-00015" is a reference to another record in the same
 //     file. Record ids are generated per deployment, so a baked-in uuid would
 //     point at nothing. These resolve after every record has been given its id.
-//   - "@days:-5" is five days before the seed runs, written out as a date.
-//     Absolute dates would make the example read as abandoned within a month:
-//     every follow-up overdue, every close date in the past. Offsets keep the
-//     relationships between the dates exactly as they were extracted while
-//     keeping the whole example current whenever it is seeded.
+//   - "@days:-5" is five days before the seed runs, written out as a date,
+//     optionally with a clock time: "@days:-5@time:14:30". Absolute dates
+//     would make the example read as abandoned within a month: every
+//     follow-up overdue, every close date in the past. Offsets keep the
+//     relationships between the dates - this call came before that meeting,
+//     this deal closes after that one - while keeping the whole example
+//     current whenever it is seeded.
 //   - "@user:owner" is the deployment's own first super admin.
 const crmDemoSeedStepKey = "crm_demo_data"
 
@@ -67,6 +75,26 @@ type crmDemoRecord struct {
 	Values      map[string]any `json:"values"`
 	DueDays     *int           `json:"due_days"`
 	ClosedDays  *int           `json:"closed_days"`
+	// DueTime and ClosedTime are "HH:MM" on the day the offset above names.
+	// Most records keep a plain date and leave these empty, but due_date on a
+	// meeting IS the start of the meeting: without a clock every meeting in
+	// the example begins at midnight and runs until its end time, which is
+	// the sort of detail that tells a reader the data is invented.
+	DueTime    string `json:"due_time"`
+	ClosedTime string `json:"closed_time"`
+}
+
+// crmDemoClock reads an "HH:MM" time of day into an offset from midnight.
+// An empty string is midnight, which is what a date-only field wants.
+func crmDemoClock(clock string) (time.Duration, error) {
+	if clock == "" {
+		return 0, nil
+	}
+	t, err := time.Parse("15:04", clock)
+	if err != nil {
+		return 0, fmt.Errorf("time of day %q is not HH:MM: %w", clock, err)
+	}
+	return time.Duration(t.Hour())*time.Hour + time.Duration(t.Minute())*time.Minute, nil
 }
 
 type crmDemoLink struct {
@@ -212,11 +240,19 @@ func crmDemoSeedTx(tx *gorm.DB) (int, error) {
 			row.AssignedUserID = &assignee
 		}
 		if rec.DueDays != nil {
-			due := seedDate.AddDate(0, 0, *rec.DueDays)
+			clock, err := crmDemoClock(rec.DueTime)
+			if err != nil {
+				return 0, fmt.Errorf("demo record %s due_time: %w", rec.Reference, err)
+			}
+			due := seedDate.AddDate(0, 0, *rec.DueDays).Add(clock)
 			row.DueDate = &due
 		}
 		if rec.ClosedDays != nil {
-			closed := seedDate.AddDate(0, 0, *rec.ClosedDays)
+			clock, err := crmDemoClock(rec.ClosedTime)
+			if err != nil {
+				return 0, fmt.Errorf("demo record %s closed_time: %w", rec.Reference, err)
+			}
+			closed := seedDate.AddDate(0, 0, *rec.ClosedDays).Add(clock)
 			row.ClosedAt = &closed
 		}
 		rows = append(rows, row)

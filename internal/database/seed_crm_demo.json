@@ -1,23 +1,127 @@
 {
- "_comment": "Generated from the development database; see seed_crm_demo.go. @ref:<reference> resolves to that record's id at seed time; @days:<n> resolves to <n> days from the seed date.",
+ "_comment": "The CRM's worked example; see seed_crm_demo.go. Hand-authored, not extracted: the spread of accounts, stages, dates and states is chosen so every seeded report shows a plausible funnel rather than one account's deals all closing on the same day. @ref:<reference> resolves to that record's id at seed time; @days:<n> resolves to <n> days from the seed date, optionally with @time:<HH:MM>; @user:owner is the deployment's first super admin. The links below are DERIVED from the link-typed values above them - do not edit one without the other.",
  "records": [
   {
-   "type": "crm_account",
-   "reference": "ACC-00003",
-   "subject_en": "Rawabi Holding",
-   "subject_ar": "راوابي القابضة",
+   "type": "crm_territory",
+   "reference": "TERR-0004",
+   "subject_en": "Central Region",
+   "subject_ar": "المنطقة الوسطى",
    "state": "active",
    "priority": "",
    "sensitivity": "",
    "source": "",
    "assigned": true,
    "values": {
-    "phone": "+966112000100",
-    "website": "https://example.com",
-    "industry": "construction",
-    "customer_type": "customer",
+    "active": true,
+    "country": "sa"
+   }
+  },
+  {
+   "type": "crm_territory",
+   "reference": "TERR-0005",
+   "subject_en": "Western Region",
+   "subject_ar": "المنطقة الغربية",
+   "state": "active",
+   "priority": "",
+   "sensitivity": "",
+   "source": "",
+   "assigned": true,
+   "values": {
+    "active": true,
+    "country": "sa"
+   }
+  },
+  {
+   "type": "crm_territory",
+   "reference": "TERR-0006",
+   "subject_en": "Eastern Region",
+   "subject_ar": "المنطقة الشرقية",
+   "state": "active",
+   "priority": "",
+   "sensitivity": "",
+   "source": "",
+   "assigned": true,
+   "values": {
+    "active": true,
+    "country": "sa"
+   }
+  },
+  {
+   "type": "crm_sales_team",
+   "reference": "TEAM-0003",
+   "subject_en": "Enterprise Sales",
+   "subject_ar": "مبيعات المؤسسات",
+   "state": "active",
+   "priority": "",
+   "sensitivity": "",
+   "source": "",
+   "assigned": true,
+   "values": {
+    "active": true,
+    "territories": [
+     "@ref:TERR-0004",
+     "@ref:TERR-0006"
+    ]
+   }
+  },
+  {
+   "type": "crm_sales_team",
+   "reference": "TEAM-0006",
+   "subject_en": "Mid-Market Sales",
+   "subject_ar": "مبيعات الشركات المتوسطة",
+   "state": "active",
+   "priority": "",
+   "sensitivity": "",
+   "source": "",
+   "assigned": true,
+   "values": {
+    "active": true,
+    "territories": [
+     "@ref:TERR-0005"
+    ]
+   }
+  },
+  {
+   "type": "crm_sales_team",
+   "reference": "TEAM-0007",
+   "subject_en": "Public Sector Sales",
+   "subject_ar": "مبيعات القطاع الحكومي",
+   "state": "active",
+   "priority": "",
+   "sensitivity": "",
+   "source": "",
+   "assigned": true,
+   "values": {
+    "active": true,
+    "territories": [
+     "@ref:TERR-0004"
+    ]
+   }
+  },
+  {
+   "type": "crm_account",
+   "reference": "ACC-00003",
+   "subject_en": "Rawabi Holding",
+   "subject_ar": "الروابي القابضة",
+   "state": "active",
+   "priority": "",
+   "sensitivity": "",
+   "source": "",
+   "assigned": true,
+   "values": {
+    "annual_revenue": 1240000000,
+    "city": "Riyadh",
+    "country": "sa",
+    "customer_segment": "enterprise",
     "customer_since": "@days:-731",
-    "customer_segment": "enterprise"
+    "customer_type": "customer",
+    "employees": 4200,
+    "industry": "construction",
+    "phone": "+966112000100",
+    "primary_contact": "@ref:CON-00003",
+    "sales_team": "@ref:TEAM-0003",
+    "territory": "@ref:TERR-0004",
+    "website": "https://rawabi.example"
    }
   },
   {
@@ -31,125 +135,129 @@
    "source": "",
    "assigned": true,
    "values": {
-    "phone": "+966112000100",
-    "website": "https://example.com",
-    "industry": "logistics",
+    "annual_revenue": 340000000,
+    "city": "Dammam",
+    "country": "sa",
+    "customer_segment": "enterprise",
+    "customer_since": "@days:-545",
     "customer_type": "customer",
-    "customer_since": "@days:-1096",
-    "customer_segment": "mid_market"
+    "employees": 1850,
+    "industry": "logistics",
+    "phone": "+966138000200",
+    "primary_contact": "@ref:CON-00004",
+    "sales_team": "@ref:TEAM-0003",
+    "territory": "@ref:TERR-0006",
+    "website": "https://najd-logistics.example"
    }
   },
   {
    "type": "crm_account",
    "reference": "ACC-00005",
    "subject_en": "Alfaisal Medical Group",
-   "subject_ar": "",
+   "subject_ar": "مجموعة الفيصل الطبية",
    "state": "active",
    "priority": "",
    "sensitivity": "",
    "source": "",
    "assigned": true,
    "values": {
-    "city": "Riyadh",
-    "email": "info@example.sa",
-    "phone": "+966 11 000 0000",
-    "address": "Demo record for the walkthrough.",
-    "country": "sa",
-    "website": "https://example.sa",
-    "industry": "healthcare",
-    "employees": 2400,
-    "territory": "@ref:TERR-0004",
-    "sales_team": "@ref:TEAM-0003",
-    "customer_type": "customer",
     "annual_revenue": 480000000,
-    "customer_since": "@days:-1461",
-    "customer_segment": "enterprise"
+    "city": "Riyadh",
+    "country": "sa",
+    "customer_segment": "enterprise",
+    "customer_since": "@days:-412",
+    "customer_type": "customer",
+    "employees": 2600,
+    "industry": "healthcare",
+    "phone": "+966112000300",
+    "primary_contact": "@ref:CON-00005",
+    "sales_team": "@ref:TEAM-0003",
+    "territory": "@ref:TERR-0004",
+    "website": "https://alfaisal-medical.example"
    }
   },
   {
    "type": "crm_account",
    "reference": "ACC-00006",
    "subject_en": "Tabuk Cement Company",
-   "subject_ar": "",
+   "subject_ar": "شركة أسمنت تبوك",
    "state": "active",
    "priority": "",
    "sensitivity": "",
    "source": "",
    "assigned": true,
    "values": {
-    "city": "Tabuk",
-    "email": "info@example.sa",
-    "phone": "+966 11 000 0000",
-    "address": "Demo record for the walkthrough.",
-    "country": "sa",
-    "website": "https://example.sa",
-    "industry": "manufacturing",
-    "employees": 860,
-    "territory": "@ref:TERR-0005",
-    "sales_team": "@ref:TEAM-0003",
-    "customer_type": "prospect",
     "annual_revenue": 220000000,
-    "customer_segment": "mid_market"
+    "city": "Tabuk",
+    "country": "sa",
+    "customer_segment": "mid_market",
+    "customer_since": "@days:-268",
+    "customer_type": "customer",
+    "employees": 740,
+    "industry": "manufacturing",
+    "phone": "+966144000400",
+    "primary_contact": "@ref:CON-00007",
+    "sales_team": "@ref:TEAM-0006",
+    "territory": "@ref:TERR-0005",
+    "website": "https://tabuk-cement.example"
    }
   },
   {
    "type": "crm_account",
    "reference": "ACC-00007",
    "subject_en": "Saudi Fintech Partners",
-   "subject_ar": "",
+   "subject_ar": "شركاء التقنية المالية السعودية",
    "state": "active",
    "priority": "",
    "sensitivity": "",
    "source": "",
    "assigned": true,
    "values": {
-    "city": "Riyadh",
-    "email": "info@example.sa",
-    "phone": "+966 11 000 0000",
-    "address": "Demo record for the walkthrough.",
-    "country": "sa",
-    "website": "https://example.sa",
-    "industry": "finance",
-    "employees": 310,
-    "territory": "@ref:TERR-0004",
-    "sales_team": "@ref:TEAM-0003",
-    "customer_type": "prospect",
     "annual_revenue": 95000000,
-    "customer_segment": "mid_market"
+    "city": "Riyadh",
+    "country": "sa",
+    "customer_segment": "mid_market",
+    "customer_type": "prospect",
+    "employees": 310,
+    "industry": "finance",
+    "phone": "+966112000500",
+    "primary_contact": "@ref:CON-00008",
+    "sales_team": "@ref:TEAM-0006",
+    "territory": "@ref:TERR-0004",
+    "website": "https://saudi-fintech.example"
    }
   },
   {
    "type": "crm_account",
    "reference": "ACC-00008",
    "subject_en": "Jubail Petrochem Services",
-   "subject_ar": "",
+   "subject_ar": "خدمات الجبيل للبتروكيماويات",
    "state": "active",
    "priority": "",
    "sensitivity": "",
    "source": "",
    "assigned": true,
    "values": {
-    "city": "Jubail",
-    "email": "info@example.sa",
-    "phone": "+966 11 000 0000",
-    "address": "Demo record for the walkthrough.",
-    "country": "sa",
-    "website": "https://example.sa",
-    "industry": "oil_gas",
-    "employees": 1750,
-    "territory": "@ref:TERR-0006",
-    "sales_team": "@ref:TEAM-0003",
-    "customer_type": "customer",
     "annual_revenue": 610000000,
-    "customer_since": "@days:-731",
-    "customer_segment": "enterprise"
+    "city": "Jubail",
+    "country": "sa",
+    "customer_segment": "enterprise",
+    "customer_since": "@days:-189",
+    "customer_type": "customer",
+    "employees": 3100,
+    "industry": "oil_gas",
+    "phone": "+966133000600",
+    "primary_contact": "@ref:CON-00009",
+    "sales_team": "@ref:TEAM-0003",
+    "territory": "@ref:TERR-0006",
+    "website": "https://jubail-petrochem.example"
    }
   },
   {
    "type": "crm_account",
    "reference": "ACC-00009",
    "subject_en": "Ministry of Civil Affairs",
-   "subject_ar": "",
+   "subject_ar": "وزارة الشؤون المدنية",
    "state": "active",
    "priority": "",
    "sensitivity": "",
@@ -157,349 +265,369 @@
    "assigned": true,
    "values": {
     "city": "Riyadh",
-    "email": "info@example.sa",
-    "phone": "+966 11 000 0000",
-    "address": "Demo record for the walkthrough.",
     "country": "sa",
-    "website": "https://example.sa",
-    "industry": "government",
-    "employees": 9000,
-    "territory": "@ref:TERR-0004",
-    "sales_team": "@ref:TEAM-0003",
+    "customer_segment": "government",
     "customer_type": "prospect",
-    "annual_revenue": 0,
-    "customer_segment": "government"
+    "employees": 12000,
+    "industry": "government",
+    "phone": "+966112000700",
+    "primary_contact": "@ref:CON-00010",
+    "sales_team": "@ref:TEAM-0007",
+    "territory": "@ref:TERR-0004",
+    "website": "https://civil-affairs.example"
    }
   },
   {
    "type": "crm_account",
    "reference": "ACC-00010",
    "subject_en": "Hail Education Trust",
-   "subject_ar": "",
+   "subject_ar": "وقف حائل التعليمي",
    "state": "active",
    "priority": "",
    "sensitivity": "",
    "source": "",
    "assigned": true,
    "values": {
-    "city": "Hail",
-    "email": "info@example.sa",
-    "phone": "+966 11 000 0000",
-    "address": "Demo record for the walkthrough.",
-    "country": "sa",
-    "website": "https://example.sa",
-    "industry": "education",
-    "employees": 140,
-    "territory": "@ref:TERR-0005",
-    "sales_team": "@ref:TEAM-0003",
-    "customer_type": "prospect",
     "annual_revenue": 18000000,
-    "customer_segment": "smb"
+    "city": "Hail",
+    "country": "sa",
+    "customer_segment": "smb",
+    "customer_since": "@days:-96",
+    "customer_type": "customer",
+    "employees": 95,
+    "industry": "education",
+    "phone": "+966165000800",
+    "primary_contact": "@ref:CON-00011",
+    "sales_team": "@ref:TEAM-0006",
+    "territory": "@ref:TERR-0005",
+    "website": "https://hail-education.example"
    }
   },
   {
-   "type": "crm_call_log",
-   "reference": "CALL-00002",
-   "subject_en": "Outbound call with Noura Al Harbi",
-   "subject_ar": "",
+   "type": "crm_contact",
+   "reference": "CON-00003",
+   "subject_en": "Mishal Al Otaibi",
+   "subject_ar": "مشعل العتيبي",
    "state": "active",
    "priority": "",
    "sensitivity": "",
    "source": "",
    "assigned": true,
    "values": {
-    "notes": "Demo record for the walkthrough.",
-    "account": "@ref:ACC-00005",
-    "contact": "@ref:CON-00005",
-    "outcome": "connected",
-    "call_time": "@days:-9@time:11:00",
-    "direction": "outbound",
-    "next_action": "Send the clinical module datasheet",
-    "duration_min": 12
-   },
-   "due_days": -6
+    "account": "@ref:ACC-00003",
+    "comm_preference": "email",
+    "contact_type": "customer",
+    "email": "mishal.otaibi@rawabi.example",
+    "first_name_en": "Mishal",
+    "is_primary": true,
+    "job_title": "Projects Director",
+    "language": "arabic",
+    "last_name_en": "Al Otaibi",
+    "mobile": "+966500110011",
+    "salutation": "mr"
+   }
   },
   {
-   "type": "crm_call_log",
-   "reference": "CALL-00003",
-   "subject_en": "Inbound call with Faisal Al Qahtani",
-   "subject_ar": "",
+   "type": "crm_contact",
+   "reference": "CON-00004",
+   "subject_en": "Hessa Al Dossari",
+   "subject_ar": "حصة الدوسري",
    "state": "active",
    "priority": "",
    "sensitivity": "",
    "source": "",
    "assigned": true,
    "values": {
-    "notes": "Demo record for the walkthrough.",
-    "account": "@ref:ACC-00005",
-    "contact": "@ref:CON-00006",
-    "outcome": "qualified",
-    "call_time": "@days:-8@time:11:00",
-    "direction": "inbound",
-    "next_action": "Schedule integration review",
-    "duration_min": 22
-   },
-   "due_days": -5
+    "account": "@ref:ACC-00004",
+    "comm_preference": "email",
+    "contact_type": "customer",
+    "email": "hessa.dossari@najd-logistics.example",
+    "first_name_en": "Hessa",
+    "is_primary": true,
+    "job_title": "Fleet Operations Manager",
+    "language": "arabic",
+    "last_name_en": "Al Dossari",
+    "mobile": "+966500220022",
+    "salutation": "ms"
+   }
   },
   {
-   "type": "crm_call_log",
-   "reference": "CALL-00004",
-   "subject_en": "Outbound call with Abdullah Al Shehri",
-   "subject_ar": "",
+   "type": "crm_contact",
+   "reference": "CON-00005",
+   "subject_en": "Noura Al Harbi",
+   "subject_ar": "نورة الحربي",
    "state": "active",
    "priority": "",
    "sensitivity": "",
    "source": "",
    "assigned": true,
    "values": {
-    "notes": "Demo record for the walkthrough.",
+    "account": "@ref:ACC-00005",
+    "comm_preference": "email",
+    "contact_type": "customer",
+    "email": "noura.harbi@alfaisal-medical.example",
+    "first_name_en": "Noura",
+    "is_primary": true,
+    "job_title": "Chief Medical Officer",
+    "language": "arabic",
+    "last_name_en": "Al Harbi",
+    "mobile": "+966500330033",
+    "salutation": "ms"
+   }
+  },
+  {
+   "type": "crm_contact",
+   "reference": "CON-00006",
+   "subject_en": "Faisal Al Qahtani",
+   "subject_ar": "فيصل القحطاني",
+   "state": "active",
+   "priority": "",
+   "sensitivity": "",
+   "source": "",
+   "assigned": true,
+   "values": {
+    "account": "@ref:ACC-00005",
+    "comm_preference": "email",
+    "contact_type": "customer",
+    "email": "faisal.qahtani@alfaisal-medical.example",
+    "first_name_en": "Faisal",
+    "is_primary": false,
+    "job_title": "IT Director",
+    "language": "arabic",
+    "last_name_en": "Al Qahtani",
+    "mobile": "+966500440044",
+    "salutation": "mr"
+   }
+  },
+  {
+   "type": "crm_contact",
+   "reference": "CON-00007",
+   "subject_en": "Abdullah Al Shehri",
+   "subject_ar": "عبدالله الشهري",
+   "state": "active",
+   "priority": "",
+   "sensitivity": "",
+   "source": "",
+   "assigned": true,
+   "values": {
     "account": "@ref:ACC-00006",
-    "contact": "@ref:CON-00007",
-    "outcome": "callback_required",
-    "call_time": "@days:-8@time:11:00",
-    "direction": "outbound",
-    "next_action": "Call back Sunday morning",
-    "duration_min": 3
-   },
-   "due_days": -5
+    "comm_preference": "email",
+    "contact_type": "prospect",
+    "email": "abdullah.shehri@tabuk-cement.example",
+    "first_name_en": "Abdullah",
+    "is_primary": true,
+    "job_title": "Procurement Manager",
+    "language": "arabic",
+    "last_name_en": "Al Shehri",
+    "mobile": "+966500550055",
+    "salutation": "mr"
+   }
   },
   {
-   "type": "crm_call_log",
-   "reference": "CALL-00005",
-   "subject_en": "Outbound call with Lama Al Subaie",
-   "subject_ar": "",
+   "type": "crm_contact",
+   "reference": "CON-00008",
+   "subject_en": "Lama Al Subaie",
+   "subject_ar": "لمى السبيعي",
    "state": "active",
    "priority": "",
    "sensitivity": "",
    "source": "",
    "assigned": true,
    "values": {
-    "notes": "Demo record for the walkthrough.",
     "account": "@ref:ACC-00007",
-    "contact": "@ref:CON-00008",
-    "outcome": "connected",
-    "call_time": "@days:-7@time:11:00",
-    "direction": "outbound",
-    "next_action": "Share the pilot pricing",
-    "duration_min": 18
-   },
-   "due_days": -4
+    "comm_preference": "email",
+    "contact_type": "prospect",
+    "email": "lama.subaie@saudi-fintech.example",
+    "first_name_en": "Lama",
+    "is_primary": true,
+    "job_title": "Head of Operations",
+    "language": "arabic",
+    "last_name_en": "Al Subaie",
+    "mobile": "+966500660066",
+    "salutation": "ms"
+   }
   },
   {
-   "type": "crm_call_log",
-   "reference": "CALL-00006",
-   "subject_en": "Inbound call with Yousef Al Ghamdi",
-   "subject_ar": "",
+   "type": "crm_contact",
+   "reference": "CON-00009",
+   "subject_en": "Yousef Al Ghamdi",
+   "subject_ar": "يوسف الغامدي",
    "state": "active",
    "priority": "",
    "sensitivity": "",
    "source": "",
    "assigned": true,
    "values": {
-    "notes": "Demo record for the walkthrough.",
     "account": "@ref:ACC-00008",
-    "contact": "@ref:CON-00009",
-    "outcome": "connected",
-    "call_time": "@days:-7@time:11:00",
-    "direction": "inbound",
-    "next_action": "Book the site survey",
-    "duration_min": 9
-   },
-   "due_days": -4
+    "comm_preference": "email",
+    "contact_type": "customer",
+    "email": "yousef.ghamdi@jubail-petrochem.example",
+    "first_name_en": "Yousef",
+    "is_primary": true,
+    "job_title": "Plant Manager",
+    "language": "arabic",
+    "last_name_en": "Al Ghamdi",
+    "mobile": "+966500770077",
+    "salutation": "eng"
+   }
   },
   {
-   "type": "crm_call_log",
-   "reference": "CALL-00007",
-   "subject_en": "Outbound call with Reem Al Mutairi",
-   "subject_ar": "",
+   "type": "crm_contact",
+   "reference": "CON-00010",
+   "subject_en": "Reem Al Mutairi",
+   "subject_ar": "ريم المطيري",
    "state": "active",
    "priority": "",
    "sensitivity": "",
    "source": "",
    "assigned": true,
    "values": {
-    "notes": "Demo record for the walkthrough.",
     "account": "@ref:ACC-00009",
-    "contact": "@ref:CON-00010",
-    "outcome": "no_answer",
-    "call_time": "@days:-6@time:11:00",
-    "direction": "outbound",
-    "next_action": "Retry after the weekend",
-    "duration_min": 0
-   },
-   "due_days": -3
+    "comm_preference": "email",
+    "contact_type": "prospect",
+    "email": "reem.mutairi@civil-affairs.example",
+    "first_name_en": "Reem",
+    "is_primary": true,
+    "job_title": "Digital Transformation Lead",
+    "language": "arabic",
+    "last_name_en": "Al Mutairi",
+    "mobile": "+966500880088",
+    "salutation": "ms"
+   }
   },
   {
-   "type": "crm_call_log",
-   "reference": "CALL-00008",
-   "subject_en": "Outbound call with Sultan Al Dosari",
-   "subject_ar": "",
+   "type": "crm_contact",
+   "reference": "CON-00011",
+   "subject_en": "Sultan Al Dosari",
+   "subject_ar": "سلطان الدوسري",
    "state": "active",
    "priority": "",
    "sensitivity": "",
    "source": "",
    "assigned": true,
    "values": {
-    "notes": "Demo record for the walkthrough.",
     "account": "@ref:ACC-00010",
-    "contact": "@ref:CON-00011",
-    "outcome": "connected",
-    "call_time": "@days:-6@time:11:00",
-    "direction": "outbound",
-    "next_action": "Send the education bundle quote",
-    "duration_min": 14
-   },
-   "due_days": -3
+    "comm_preference": "email",
+    "contact_type": "prospect",
+    "email": "sultan.dosari@hail-education.example",
+    "first_name_en": "Sultan",
+    "is_primary": true,
+    "job_title": "Finance Director",
+    "language": "arabic",
+    "last_name_en": "Al Dosari",
+    "mobile": "+966500990099",
+    "salutation": "mr",
+    "source_lead": "@ref:LEAD-2026-00011"
+   }
   },
   {
-   "type": "crm_call_log",
-   "reference": "CALL-00009",
-   "subject_en": "Inbound call with Maha Al Zahrani",
-   "subject_ar": "",
+   "type": "crm_contact",
+   "reference": "CON-00012",
+   "subject_en": "Maha Al Zahrani",
+   "subject_ar": "مها الزهراني",
    "state": "active",
    "priority": "",
    "sensitivity": "",
    "source": "",
    "assigned": true,
    "values": {
-    "notes": "Demo record for the walkthrough.",
     "account": "@ref:ACC-00008",
-    "contact": "@ref:CON-00012",
-    "outcome": "connected",
-    "call_time": "@days:-5@time:11:00",
-    "direction": "inbound",
-    "next_action": "Confirm the contract annexes",
-    "duration_min": 7
-   },
-   "due_days": -2
-  },
-  {
-   "type": "crm_call_log",
-   "reference": "CALL-00010",
-   "subject_en": "Outbound call with Noura Al Harbi",
-   "subject_ar": "",
-   "state": "active",
-   "priority": "",
-   "sensitivity": "",
-   "source": "",
-   "assigned": true,
-   "values": {
-    "notes": "Demo record for the walkthrough.",
-    "account": "@ref:ACC-00005",
-    "contact": "@ref:CON-00005",
-    "outcome": "busy",
-    "call_time": "@days:-5@time:11:00",
-    "direction": "outbound",
-    "next_action": "Try the switchboard instead",
-    "duration_min": 0
-   },
-   "due_days": -2
-  },
-  {
-   "type": "crm_call_log",
-   "reference": "CALL-00011",
-   "subject_en": "Inbound call with Lama Al Subaie",
-   "subject_ar": "",
-   "state": "active",
-   "priority": "",
-   "sensitivity": "",
-   "source": "",
-   "assigned": true,
-   "values": {
-    "notes": "Demo record for the walkthrough.",
-    "account": "@ref:ACC-00007",
-    "contact": "@ref:CON-00008",
-    "outcome": "not_interested",
-    "call_time": "@days:-4@time:11:00",
-    "direction": "inbound",
-    "next_action": "Revisit next quarter",
-    "duration_min": 5
-   },
-   "due_days": -1
+    "comm_preference": "email",
+    "contact_type": "customer",
+    "email": "maha.zahrani@jubail-petrochem.example",
+    "first_name_en": "Maha",
+    "is_primary": false,
+    "job_title": "Contracts Officer",
+    "language": "arabic",
+    "last_name_en": "Al Zahrani",
+    "mobile": "+966501010101",
+    "salutation": "ms"
+   }
   },
   {
    "type": "crm_campaign",
    "reference": "CMP-2026-003",
    "subject_en": "LEAP 2027 Exhibition",
-   "subject_ar": "",
+   "subject_ar": "معرض ليب 2027",
    "state": "planned",
    "priority": "",
    "sensitivity": "",
    "source": "exhibition",
    "assigned": true,
    "values": {
-    "budget": 650000,
-    "territory": "@ref:TERR-0004",
-    "start_date": "@days:14",
     "actual_cost": 0,
-    "description": "Demo record for the walkthrough.",
+    "budget": 650000,
     "campaign_type": "exhibition",
-    "target_segment": "enterprise"
+    "description": "Stand and speaking slot at LEAP. Nothing committed yet beyond the floor space deposit.",
+    "start_date": "@days:21",
+    "target_segment": "enterprise",
+    "territory": "@ref:TERR-0004"
    },
-   "due_days": 104
+   "due_days": 24
   },
   {
    "type": "crm_campaign",
    "reference": "CMP-2026-004",
    "subject_en": "Q1 Enterprise Webinar Series",
-   "subject_ar": "",
-   "state": "planned",
+   "subject_ar": "سلسلة ندوات المؤسسات للربع الأول",
+   "state": "active",
    "priority": "",
    "sensitivity": "",
    "source": "campaign",
    "assigned": true,
    "values": {
-    "budget": 180000,
-    "territory": "@ref:TERR-0004",
-    "start_date": "@days:1",
     "actual_cost": 142500,
-    "description": "Demo record for the walkthrough.",
+    "budget": 180000,
     "campaign_type": "webinar",
-    "target_segment": "enterprise"
+    "description": "Four webinars for enterprise accounts. Three have run; the fourth is booked.",
+    "start_date": "@days:-45",
+    "target_segment": "enterprise",
+    "territory": "@ref:TERR-0004"
    },
-   "due_days": 91
+   "due_days": 31
   },
   {
    "type": "crm_campaign",
    "reference": "CMP-2026-005",
    "subject_en": "Mid-Market Email Nurture",
-   "subject_ar": "",
-   "state": "planned",
+   "subject_ar": "حملة بريدية للشركات المتوسطة",
+   "state": "active",
    "priority": "",
    "sensitivity": "",
    "source": "email",
    "assigned": true,
    "values": {
-    "budget": 95000,
-    "territory": "@ref:TERR-0005",
-    "start_date": "@days:8",
     "actual_cost": 61200,
-    "description": "Demo record for the walkthrough.",
+    "budget": 95000,
     "campaign_type": "email",
-    "target_segment": "mid_market"
+    "description": "Six-touch email sequence to the Western region mid-market list.",
+    "start_date": "@days:-30",
+    "target_segment": "mid_market",
+    "territory": "@ref:TERR-0005"
    },
-   "due_days": 98
+   "due_days": 60
   },
   {
    "type": "crm_campaign",
    "reference": "CMP-2026-006",
-   "subject_en": "Public Sector Partner Push",
-   "subject_ar": "",
-   "state": "planned",
+   "subject_en": "Eastern Province Public Sector Push",
+   "subject_ar": "حملة القطاع الحكومي بالمنطقة الشرقية",
+   "state": "completed",
    "priority": "",
    "sensitivity": "",
    "source": "partner",
    "assigned": true,
    "values": {
+    "actual_cost": 213400,
     "budget": 240000,
-    "territory": "@ref:TERR-0006",
-    "start_date": "@days:-3",
-    "actual_cost": 88000,
-    "description": "Demo record for the walkthrough.",
     "campaign_type": "partner",
-    "target_segment": "government"
+    "description": "Joint push with a local integrator into Eastern Province authorities. Closed out under budget.",
+    "start_date": "@days:-118",
+    "target_segment": "government",
+    "territory": "@ref:TERR-0006"
    },
-   "due_days": 87
+   "due_days": -14,
+   "closed_days": -14
   },
   {
    "type": "crm_competitor",
@@ -513,9 +641,9 @@
    "assigned": false,
    "values": {
     "active": true,
-    "website": "https://zoho.com/crm",
     "strengths": "Low price, broad feature set",
-    "weaknesses": "Thin Arabic support and local presence"
+    "weaknesses": "Thin Arabic support and local presence",
+    "website": "https://zoho.example/crm"
    }
   },
   {
@@ -530,9 +658,9 @@
    "assigned": false,
    "values": {
     "active": true,
-    "website": "https://salesforce.com",
     "strengths": "Brand, ecosystem, analytics",
-    "weaknesses": "Cost and implementation time"
+    "weaknesses": "Cost and implementation time",
+    "website": "https://salesforce.example"
    }
   },
   {
@@ -547,9 +675,9 @@
    "assigned": false,
    "values": {
     "active": true,
-    "website": "https://dynamics.microsoft.com",
     "strengths": "Office integration",
-    "weaknesses": "Needs heavy partner customisation"
+    "weaknesses": "Needs heavy partner customisation",
+    "website": "https://dynamics.example"
    }
   },
   {
@@ -563,377 +691,692 @@
    "source": "",
    "assigned": false,
    "values": {
-    "active": true,
-    "website": "https://odoo.com",
+    "active": false,
     "strengths": "Cheap, modular",
-    "weaknesses": "Weak pipeline reporting"
+    "weaknesses": "Weak pipeline reporting; no longer bidding locally",
+    "website": "https://odoo.example"
    }
   },
   {
-   "type": "crm_contact",
-   "reference": "CON-00003",
-   "subject_en": "Mishal Al Otaibi",
-   "subject_ar": "Mishal Al Otaibi",
-   "state": "active",
-   "priority": "",
+   "type": "crm_opportunity",
+   "reference": "OPP-2026-00003",
+   "subject_en": "Fleet renewal programme",
+   "subject_ar": "برنامج تجديد الأسطول",
+   "state": "verbal_commitment",
+   "priority": "high",
    "sensitivity": "",
-   "source": "",
+   "source": "referral",
    "assigned": true,
    "values": {
-    "email": "mishal@rawabi.example",
-    "mobile": "+966500000011",
-    "account": "@ref:ACC-00003",
-    "last_name_en": "Al Otaibi",
-    "first_name_en": "Mishal"
-   }
-  },
-  {
-   "type": "crm_contact",
-   "reference": "CON-00004",
-   "subject_en": "Hessa Al Dossari",
-   "subject_ar": "Hessa Al Dossari",
-   "state": "active",
-   "priority": "",
-   "sensitivity": "",
-   "source": "",
-   "assigned": true,
-   "values": {
-    "email": "hessa@najd.example",
-    "mobile": "+966500000011",
     "account": "@ref:ACC-00004",
-    "last_name_en": "Al Dossari",
-    "first_name_en": "Hessa"
-   }
+    "currency": "sar",
+    "customer_segment": "enterprise",
+    "decision_maker": "@ref:CON-00004",
+    "estimated_value": 1800000,
+    "exchange_rate": 1,
+    "expected_value": 1800000,
+    "expected_value_base": 1800000,
+    "forecast_category": "commit",
+    "industry": "logistics",
+    "next_action": "Collect the signed framework agreement from fleet procurement.",
+    "opportunity_type": "renewal",
+    "primary_contact": "@ref:CON-00004",
+    "probability": 85,
+    "requirement": "Replace 240 tracked vehicles over eighteen months, keeping the existing telematics.",
+    "sales_team": "@ref:TEAM-0003",
+    "territory": "@ref:TERR-0006",
+    "weighted_value": 1530000
+   },
+   "due_days": 24
   },
   {
-   "type": "crm_contact",
-   "reference": "CON-00005",
-   "subject_en": "Noura Al Harbi",
-   "subject_ar": "",
-   "state": "active",
-   "priority": "",
+   "type": "crm_opportunity",
+   "reference": "OPP-2026-00004",
+   "subject_en": "Warehouse automation phase 1",
+   "subject_ar": "أتمتة المستودعات - المرحلة الأولى",
+   "state": "discovery",
+   "priority": "medium",
    "sensitivity": "",
-   "source": "",
+   "source": "web_form",
    "assigned": true,
    "values": {
-    "email": "noura.harbi@example.sa",
-    "mobile": "+966 50 000 0000",
-    "account": "@ref:ACC-00005",
-    "address": "Demo record for the walkthrough.",
-    "language": "arabic",
-    "job_title": "Chief Medical Officer",
-    "is_primary": true,
-    "salutation": "ms",
-    "contact_type": "customer",
-    "last_name_en": "Al Harbi",
-    "first_name_en": "Noura",
-    "comm_preference": "email"
-   }
+    "account": "@ref:ACC-00003",
+    "competitors": [
+     "@ref:COMP-0007"
+    ],
+    "currency": "sar",
+    "customer_segment": "enterprise",
+    "estimated_value": 950000,
+    "exchange_rate": 1,
+    "expected_value": 950000,
+    "expected_value_base": 950000,
+    "forecast_category": "pipeline",
+    "industry": "construction",
+    "next_action": "Run the warehouse walkthrough with the operations team.",
+    "opportunity_type": "new_business",
+    "primary_contact": "@ref:CON-00003",
+    "probability": 35,
+    "requirement": "Conveyor and scanning for one distribution centre, with a view to four more.",
+    "sales_team": "@ref:TEAM-0003",
+    "territory": "@ref:TERR-0004",
+    "weighted_value": 332500
+   },
+   "due_days": 118
   },
   {
-   "type": "crm_contact",
-   "reference": "CON-00006",
-   "subject_en": "Faisal Al Qahtani",
-   "subject_ar": "",
-   "state": "active",
-   "priority": "",
+   "type": "crm_opportunity",
+   "reference": "OPP-2026-00005",
+   "subject_en": "Riyadh metro fit-out",
+   "subject_ar": "تجهيز مترو الرياض",
+   "state": "negotiation",
+   "priority": "high",
    "sensitivity": "",
-   "source": "",
+   "source": "referral",
    "assigned": true,
    "values": {
-    "email": "faisal.qahtani@example.sa",
-    "mobile": "+966 50 000 0000",
-    "account": "@ref:ACC-00005",
-    "address": "Demo record for the walkthrough.",
-    "language": "arabic",
-    "job_title": "IT Director",
-    "is_primary": false,
-    "salutation": "mr",
-    "contact_type": "customer",
-    "last_name_en": "Al Qahtani",
-    "first_name_en": "Faisal",
-    "comm_preference": "email"
-   }
+    "account": "@ref:ACC-00003",
+    "competitor_notes": "Salesforce is in through the main contractor, but cannot meet the Arabic reporting requirement.",
+    "competitors": [
+     "@ref:COMP-0005"
+    ],
+    "currency": "sar",
+    "customer_segment": "enterprise",
+    "decision_maker": "@ref:CON-00003",
+    "estimated_value": 2400000,
+    "exchange_rate": 1,
+    "expected_value": 2400000,
+    "expected_value_base": 2400000,
+    "forecast_category": "commit",
+    "industry": "construction",
+    "next_action": "Close the two open commercial points before the steering meeting.",
+    "opportunity_type": "new_business",
+    "primary_contact": "@ref:CON-00003",
+    "probability": 65,
+    "requirement": "Communications fit-out across eleven stations, phased by line opening.",
+    "sales_team": "@ref:TEAM-0003",
+    "territory": "@ref:TERR-0004",
+    "weighted_value": 1560000
+   },
+   "due_days": 45
   },
   {
-   "type": "crm_contact",
-   "reference": "CON-00007",
-   "subject_en": "Abdullah Al Shehri",
-   "subject_ar": "",
-   "state": "active",
-   "priority": "",
+   "type": "crm_opportunity",
+   "reference": "OPP-2026-00006",
+   "subject_en": "Quarry haulage telemetry",
+   "subject_ar": "تتبع شاحنات المحاجر",
+   "state": "discovery",
+   "priority": "medium",
    "sensitivity": "",
-   "source": "",
+   "source": "exhibition",
    "assigned": true,
    "values": {
-    "email": "abdullah.shehri@example.sa",
-    "mobile": "+966 50 000 0000",
     "account": "@ref:ACC-00006",
-    "address": "Demo record for the walkthrough.",
-    "language": "arabic",
-    "job_title": "Procurement Manager",
-    "is_primary": true,
-    "salutation": "mr",
-    "contact_type": "prospect",
-    "last_name_en": "Al Shehri",
-    "first_name_en": "Abdullah",
-    "comm_preference": "email"
-   }
+    "campaign": "@ref:CMP-2026-003",
+    "currency": "sar",
+    "customer_segment": "mid_market",
+    "estimated_value": 1750000,
+    "exchange_rate": 1,
+    "expected_value": 1750000,
+    "expected_value_base": 1750000,
+    "forecast_category": "best_case",
+    "industry": "manufacturing",
+    "next_action": "Share the telemetry pilot scope and pricing.",
+    "opportunity_type": "new_business",
+    "primary_contact": "@ref:CON-00007",
+    "probability": 40,
+    "requirement": "Live tracking and load reporting for 90 haulage trucks between quarry and plant.",
+    "sales_team": "@ref:TEAM-0006",
+    "territory": "@ref:TERR-0005",
+    "weighted_value": 700000
+   },
+   "due_days": 96
   },
   {
-   "type": "crm_contact",
-   "reference": "CON-00008",
-   "subject_en": "Lama Al Subaie",
-   "subject_ar": "",
-   "state": "active",
-   "priority": "",
+   "type": "crm_opportunity",
+   "reference": "OPP-2026-00007",
+   "subject_en": "Control room modernisation",
+   "subject_ar": "تحديث غرفة التحكم",
+   "state": "negotiation",
+   "priority": "high",
    "sensitivity": "",
-   "source": "",
+   "source": "partner",
    "assigned": true,
    "values": {
-    "email": "lama.subaie@example.sa",
-    "mobile": "+966 50 000 0000",
+    "account": "@ref:ACC-00008",
+    "competitor_notes": "Two incumbents bidding. Our advantage is the phased cutover; theirs is price.",
+    "competitors": [
+     "@ref:COMP-0005",
+     "@ref:COMP-0006"
+    ],
+    "currency": "sar",
+    "customer_segment": "enterprise",
+    "decision_maker": "@ref:CON-00009",
+    "estimated_value": 3100000,
+    "exchange_rate": 1,
+    "expected_value": 3100000,
+    "expected_value_base": 3100000,
+    "forecast_category": "commit",
+    "industry": "oil_gas",
+    "next_action": "Agree the cutover window with plant operations.",
+    "opportunity_type": "new_business",
+    "primary_contact": "@ref:CON-00012",
+    "probability": 70,
+    "requirement": "Replace the 2009 control room stack without taking the plant off line.",
+    "sales_team": "@ref:TEAM-0003",
+    "territory": "@ref:TERR-0006",
+    "weighted_value": 2170000
+   },
+   "due_days": 38
+  },
+  {
+   "type": "crm_opportunity",
+   "reference": "OPP-2026-00008",
+   "subject_en": "Jubail jetty CCTV",
+   "subject_ar": "كاميرات مراقبة رصيف الجبيل",
+   "state": "new_opportunity",
+   "priority": "low",
+   "sensitivity": "",
+   "source": "web_form",
+   "assigned": true,
+   "values": {
+    "account": "@ref:ACC-00008",
+    "currency": "sar",
+    "customer_segment": "enterprise",
+    "estimated_value": 860000,
+    "exchange_rate": 1,
+    "expected_value": 860000,
+    "expected_value_base": 860000,
+    "forecast_category": "pipeline",
+    "industry": "oil_gas",
+    "next_action": "Qualify the budget line with the contracts office.",
+    "opportunity_type": "cross_sell",
+    "primary_contact": "@ref:CON-00012",
+    "probability": 25,
+    "requirement": "Perimeter and jetty coverage, to be funded from next year's capital plan.",
+    "sales_team": "@ref:TEAM-0003",
+    "territory": "@ref:TERR-0006",
+    "weighted_value": 215000
+   },
+   "due_days": 152
+  },
+  {
+   "type": "crm_opportunity",
+   "reference": "OPP-2026-00009",
+   "subject_en": "Dammam depot radios",
+   "subject_ar": "أجهزة اتصال مستودع الدمام",
+   "state": "new_opportunity",
+   "priority": "low",
+   "sensitivity": "",
+   "source": "outbound",
+   "assigned": true,
+   "values": {
+    "account": "@ref:ACC-00004",
+    "currency": "sar",
+    "customer_segment": "enterprise",
+    "estimated_value": 640000,
+    "exchange_rate": 1,
+    "expected_value": 640000,
+    "expected_value_base": 640000,
+    "forecast_category": "pipeline",
+    "industry": "logistics",
+    "next_action": "Confirm whether this is in scope for the depot refresh.",
+    "opportunity_type": "cross_sell",
+    "primary_contact": "@ref:CON-00004",
+    "probability": 20,
+    "requirement": "Digital radio refresh across two depots.",
+    "sales_team": "@ref:TEAM-0003",
+    "territory": "@ref:TERR-0006",
+    "weighted_value": 128000
+   },
+   "due_days": 165
+  },
+  {
+   "type": "crm_opportunity",
+   "reference": "OPP-2026-00010",
+   "subject_en": "KAFD tenant network",
+   "subject_ar": "شبكة مستأجري مركز الملك عبدالله المالي",
+   "state": "commercial_approval",
+   "priority": "high",
+   "sensitivity": "",
+   "source": "campaign",
+   "assigned": true,
+   "values": {
     "account": "@ref:ACC-00007",
-    "address": "Demo record for the walkthrough.",
-    "language": "arabic",
-    "job_title": "Head of Operations",
-    "is_primary": true,
-    "salutation": "ms",
-    "contact_type": "prospect",
-    "last_name_en": "Al Subaie",
-    "first_name_en": "Lama",
-    "comm_preference": "email"
-   }
+    "campaign": "@ref:CMP-2026-004",
+    "currency": "sar",
+    "customer_segment": "mid_market",
+    "decision_maker": "@ref:CON-00008",
+    "estimated_value": 1200000,
+    "exchange_rate": 1,
+    "expected_value": 1200000,
+    "expected_value_base": 1200000,
+    "forecast_category": "commit",
+    "industry": "finance",
+    "next_action": "Chase the finance committee date for the approval paper.",
+    "opportunity_type": "new_business",
+    "primary_contact": "@ref:CON-00008",
+    "probability": 75,
+    "requirement": "Shared tenant network across three floors with per-tenant billing.",
+    "sales_team": "@ref:TEAM-0006",
+    "territory": "@ref:TERR-0004",
+    "weighted_value": 900000
+   },
+   "due_days": 31
   },
   {
-   "type": "crm_contact",
-   "reference": "CON-00009",
-   "subject_en": "Yousef Al Ghamdi",
-   "subject_ar": "",
-   "state": "active",
-   "priority": "",
+   "type": "crm_opportunity",
+   "reference": "OPP-2026-00011",
+   "subject_en": "Civil records service desk",
+   "subject_ar": "مكتب خدمة السجلات المدنية",
+   "state": "commercial_approval",
+   "priority": "high",
    "sensitivity": "",
-   "source": "",
+   "source": "partner",
    "assigned": true,
    "values": {
-    "email": "yousef.ghamdi@example.sa",
-    "mobile": "+966 50 000 0000",
-    "account": "@ref:ACC-00008",
-    "address": "Demo record for the walkthrough.",
-    "language": "arabic",
-    "job_title": "Plant Manager",
-    "is_primary": true,
-    "salutation": "eng",
-    "contact_type": "customer",
-    "last_name_en": "Al Ghamdi",
-    "first_name_en": "Yousef",
-    "comm_preference": "email"
-   }
-  },
-  {
-   "type": "crm_contact",
-   "reference": "CON-00010",
-   "subject_en": "Reem Al Mutairi",
-   "subject_ar": "",
-   "state": "active",
-   "priority": "",
-   "sensitivity": "",
-   "source": "",
-   "assigned": true,
-   "values": {
-    "email": "reem.mutairi@example.sa",
-    "mobile": "+966 50 000 0000",
     "account": "@ref:ACC-00009",
-    "address": "Demo record for the walkthrough.",
-    "language": "arabic",
-    "job_title": "Digital Transformation Lead",
-    "is_primary": true,
-    "salutation": "ms",
-    "contact_type": "prospect",
-    "last_name_en": "Al Mutairi",
-    "first_name_en": "Reem",
-    "comm_preference": "email"
-   }
+    "campaign": "@ref:CMP-2026-006",
+    "currency": "sar",
+    "customer_segment": "government",
+    "decision_maker": "@ref:CON-00010",
+    "estimated_value": 980000,
+    "exchange_rate": 1,
+    "expected_value": 980000,
+    "expected_value_base": 980000,
+    "forecast_category": "commit",
+    "industry": "government",
+    "next_action": "Submit the revised pricing against the published tender schedule.",
+    "opportunity_type": "new_business",
+    "primary_contact": "@ref:CON-00010",
+    "probability": 70,
+    "requirement": "Service desk for 400 counter staff across twelve branches.",
+    "sales_team": "@ref:TEAM-0007",
+    "tender_no": "MCA-2026-114",
+    "territory": "@ref:TERR-0004",
+    "weighted_value": 686000
+   },
+   "due_days": 59
   },
   {
-   "type": "crm_contact",
-   "reference": "CON-00011",
-   "subject_en": "Sultan Al Dosari",
-   "subject_ar": "",
-   "state": "active",
-   "priority": "",
+   "type": "crm_opportunity",
+   "reference": "OPP-2026-00012",
+   "subject_en": "Clinic paging refresh",
+   "subject_ar": "تحديث نظام النداء بالعيادات",
+   "state": "new_opportunity",
+   "priority": "low",
    "sensitivity": "",
-   "source": "",
+   "source": "inbound_call",
    "assigned": true,
    "values": {
-    "email": "sultan.dosari@example.sa",
-    "mobile": "+966 50 000 0000",
+    "account": "@ref:ACC-00005",
+    "currency": "sar",
+    "customer_segment": "enterprise",
+    "estimated_value": 720000,
+    "exchange_rate": 1,
+    "expected_value": 720000,
+    "expected_value_base": 720000,
+    "forecast_category": "pipeline",
+    "industry": "healthcare",
+    "next_action": "Book the clinical workflow session.",
+    "opportunity_type": "upsell",
+    "primary_contact": "@ref:CON-00005",
+    "probability": 20,
+    "requirement": "Replace nurse paging in the two newest clinics.",
+    "sales_team": "@ref:TEAM-0003",
+    "territory": "@ref:TERR-0004",
+    "weighted_value": 144000
+   },
+   "due_days": 138
+  },
+  {
+   "type": "crm_opportunity",
+   "reference": "OPP-2026-00013",
+   "subject_en": "Plant safety comms",
+   "subject_ar": "اتصالات السلامة بالمصنع",
+   "state": "won",
+   "priority": "",
+   "sensitivity": "",
+   "source": "exhibition",
+   "assigned": true,
+   "values": {
+    "account": "@ref:ACC-00006",
+    "currency": "sar",
+    "customer_segment": "mid_market",
+    "decision_maker": "@ref:CON-00007",
+    "description": "Won on the intrinsically safe handset range; price was second to the incumbent.",
+    "estimated_value": 1450000,
+    "exchange_rate": 1,
+    "expected_value": 1450000,
+    "expected_value_base": 1450000,
+    "final_value": 1450000,
+    "forecast_category": "closed_won",
+    "industry": "manufacturing",
+    "opportunity_type": "new_business",
+    "primary_contact": "@ref:CON-00007",
+    "probability": 100,
+    "requirement": "Intrinsically safe comms for the kiln and packing halls.",
+    "sales_team": "@ref:TEAM-0006",
+    "territory": "@ref:TERR-0005",
+    "weighted_value": 1450000,
+    "win_reason": "solution_fit"
+   },
+   "due_days": -14,
+   "closed_days": -12
+  },
+  {
+   "type": "crm_opportunity",
+   "reference": "OPP-2026-00014",
+   "subject_en": "Patient transport fleet",
+   "subject_ar": "أسطول نقل المرضى",
+   "state": "won",
+   "priority": "",
+   "sensitivity": "",
+   "source": "referral",
+   "assigned": true,
+   "values": {
+    "account": "@ref:ACC-00005",
+    "currency": "sar",
+    "customer_segment": "enterprise",
+    "decision_maker": "@ref:CON-00005",
+    "description": "Referred by the medical director. Signed at list price.",
+    "estimated_value": 890000,
+    "exchange_rate": 1,
+    "expected_value": 890000,
+    "expected_value_base": 890000,
+    "final_value": 890000,
+    "forecast_category": "closed_won",
+    "industry": "healthcare",
+    "opportunity_type": "new_business",
+    "primary_contact": "@ref:CON-00006",
+    "probability": 100,
+    "requirement": "Dispatch and tracking for 36 patient transport vehicles.",
+    "sales_team": "@ref:TEAM-0003",
+    "territory": "@ref:TERR-0004",
+    "weighted_value": 890000,
+    "win_reason": "relationship"
+   },
+   "due_days": -34,
+   "closed_days": -31
+  },
+  {
+   "type": "crm_opportunity",
+   "reference": "OPP-2026-00015",
+   "subject_en": "Campus network upgrade",
+   "subject_ar": "تطوير شبكة الحرم التعليمي",
+   "state": "won",
+   "priority": "",
+   "sensitivity": "",
+   "source": "campaign",
+   "assigned": true,
+   "values": {
     "account": "@ref:ACC-00010",
-    "address": "Demo record for the walkthrough.",
-    "language": "arabic",
-    "job_title": "Finance Director",
-    "is_primary": true,
-    "salutation": "mr",
-    "contact_type": "prospect",
-    "last_name_en": "Al Dosari",
-    "first_name_en": "Sultan",
-    "comm_preference": "email"
-   }
+    "campaign": "@ref:CMP-2026-006",
+    "currency": "sar",
+    "customer_segment": "smb",
+    "decision_maker": "@ref:CON-00011",
+    "description": "Converted from the public sector campaign. Won on having an engineer in Hail.",
+    "estimated_value": 530000,
+    "exchange_rate": 1,
+    "expected_value": 530000,
+    "expected_value_base": 530000,
+    "final_value": 530000,
+    "forecast_category": "closed_won",
+    "industry": "education",
+    "lead": "@ref:LEAD-2026-00011",
+    "opportunity_type": "new_business",
+    "primary_contact": "@ref:CON-00011",
+    "probability": 100,
+    "requirement": "Wireless across four campus buildings before the academic year.",
+    "sales_team": "@ref:TEAM-0006",
+    "territory": "@ref:TERR-0005",
+    "weighted_value": 530000,
+    "win_reason": "local_presence"
+   },
+   "due_days": -57,
+   "closed_days": -54
   },
   {
-   "type": "crm_contact",
-   "reference": "CON-00012",
-   "subject_en": "Maha Al Zahrani",
-   "subject_ar": "",
-   "state": "active",
+   "type": "crm_opportunity",
+   "reference": "OPP-2026-00016",
+   "subject_en": "Branch queue management",
+   "subject_ar": "إدارة طوابير الفروع",
+   "state": "lost",
    "priority": "",
    "sensitivity": "",
-   "source": "",
+   "source": "outbound",
    "assigned": true,
    "values": {
-    "email": "maha.zahrani@example.sa",
-    "mobile": "+966 50 000 0000",
-    "account": "@ref:ACC-00008",
-    "address": "Demo record for the walkthrough.",
-    "language": "arabic",
-    "job_title": "Contracts Officer",
-    "is_primary": false,
-    "salutation": "ms",
-    "contact_type": "customer",
-    "last_name_en": "Al Zahrani",
-    "first_name_en": "Maha",
-    "comm_preference": "email"
-   }
+    "account": "@ref:ACC-00007",
+    "competitors": [
+     "@ref:COMP-0004"
+    ],
+    "currency": "sar",
+    "customer_segment": "mid_market",
+    "decision_maker": "@ref:CON-00008",
+    "estimated_value": 410000,
+    "exchange_rate": 1,
+    "expected_value": 410000,
+    "expected_value_base": 410000,
+    "forecast_category": "closed_lost",
+    "industry": "finance",
+    "lost_date": "@days:-19",
+    "lost_reason": "price",
+    "lost_remarks": "Undercut by roughly 30%. The customer took the cheaper queue hardware and kept their own software.",
+    "opportunity_type": "new_business",
+    "primary_contact": "@ref:CON-00008",
+    "probability": 0,
+    "requirement": "Ticketing and queue displays for nine branches.",
+    "sales_team": "@ref:TEAM-0006",
+    "territory": "@ref:TERR-0004",
+    "weighted_value": 0
+   },
+   "due_days": -21,
+   "closed_days": -19
+  },
+  {
+   "type": "crm_opportunity",
+   "reference": "OPP-2026-00017",
+   "subject_en": "Site access control",
+   "subject_ar": "التحكم بالدخول للمواقع",
+   "state": "lost",
+   "priority": "",
+   "sensitivity": "",
+   "source": "web_form",
+   "assigned": true,
+   "values": {
+    "account": "@ref:ACC-00003",
+    "currency": "sar",
+    "customer_segment": "enterprise",
+    "decision_maker": "@ref:CON-00003",
+    "estimated_value": 295000,
+    "exchange_rate": 1,
+    "expected_value": 295000,
+    "expected_value_base": 295000,
+    "forecast_category": "closed_lost",
+    "industry": "construction",
+    "lost_date": "@days:-40",
+    "lost_reason": "no_decision",
+    "lost_remarks": "Budget was pulled when the site was put on hold. Worth revisiting next year.",
+    "opportunity_type": "new_business",
+    "primary_contact": "@ref:CON-00003",
+    "probability": 0,
+    "requirement": "Badge access for six construction sites.",
+    "sales_team": "@ref:TEAM-0003",
+    "territory": "@ref:TERR-0004",
+    "weighted_value": 0
+   },
+   "due_days": -42,
+   "closed_days": -40
   },
   {
    "type": "crm_lead",
    "reference": "LEAD-2026-00003",
    "subject_en": "Faisal Nasser Al Harbi",
-   "subject_ar": "Faisal Nasser Al Harbi",
-   "state": "new",
+   "subject_ar": "فيصل ناصر الحربي",
+   "state": "qualified",
    "priority": "",
    "sensitivity": "",
    "source": "",
    "assigned": true,
    "values": {
-    "email": "faisal@example.com",
-    "q_fit": "high",
-    "mobile": "+966500000022",
-    "q_need": "confirmed",
-    "q_budget": "confirmed",
-    "lead_score": 100,
-    "q_timeline": "immediate",
+    "campaign": "@ref:CMP-2026-004",
+    "city": "Dammam",
+    "country": "sa",
+    "customer_segment": "enterprise",
+    "email": "faisal.harbi@gulf-steel-works.example",
+    "estimated_budget": 2400000,
+    "expected_purchase_date": "@days:45",
+    "first_name_en": "Faisal",
+    "industry": "manufacturing",
+    "language": "arabic",
+    "last_contact_date": "@days:-3",
+    "last_name_en": "Al Harbi",
+    "lead_rating": "hot",
+    "lead_score": 92,
     "lead_source": "campaign",
     "middle_name": "Nasser",
-    "next_action": "Schedule technical discovery call",
+    "mobile": "+966511002000",
+    "next_action": "Hand over to the enterprise team and raise the opportunity.",
+    "organization_name": "Gulf Steel Works",
     "q_authority": "decision_maker",
-    "last_name_en": "Al Harbi",
-    "first_name_en": "Faisal",
+    "q_budget": "confirmed",
+    "q_fit": "high",
+    "q_need": "confirmed",
     "q_requirement": "clearly_defined",
-    "last_contact_date": "@days:-4",
-    "organization_name": "Gulf Steel Works"
+    "q_timeline": "immediate",
+    "requirement": "Replace a spreadsheet pipeline across three mills before the fiscal year.",
+    "sales_team": "@ref:TEAM-0003",
+    "salutation": "mr",
+    "territory": "@ref:TERR-0006"
    },
-   "due_days": -3
+   "due_days": 2
   },
   {
    "type": "crm_lead",
    "reference": "LEAD-2026-00004",
    "subject_en": "Noura Al Qahtani",
-   "subject_ar": "Noura Al Qahtani",
-   "state": "new",
+   "subject_ar": "نورة القحطاني",
+   "state": "assigned",
    "priority": "",
    "sensitivity": "",
    "source": "",
    "assigned": true,
    "values": {
-    "email": "noura@example.com",
-    "q_fit": "medium",
-    "mobile": "+966500000022",
-    "q_need": "potential",
-    "q_budget": "estimated",
-    "lead_score": 67,
-    "q_timeline": "1_3_months",
-    "lead_source": "website",
-    "next_action": "Share reference sites in the same sector",
-    "q_authority": "influencer",
-    "last_name_en": "Al Qahtani",
+    "city": "Jeddah",
+    "country": "sa",
+    "customer_segment": "mid_market",
+    "email": "noura.qahtani@tamam-retail-group.example",
+    "estimated_budget": 450000,
+    "expected_purchase_date": "@days:120",
     "first_name_en": "Noura",
+    "industry": "retail",
+    "language": "arabic",
+    "last_contact_date": "@days:-6",
+    "last_name_en": "Al Qahtani",
+    "lead_rating": "warm",
+    "lead_score": 34,
+    "lead_source": "web_form",
+    "mobile": "+966511072211",
+    "next_action": "Introductory call to find out who owns the budget.",
+    "organization_name": "Tamam Retail Group",
+    "q_authority": "influencer",
+    "q_budget": "unknown",
+    "q_fit": "medium",
+    "q_need": "potential",
     "q_requirement": "partially_defined",
-    "last_contact_date": "@days:-5",
-    "organization_name": "Tamam Retail Group"
+    "q_timeline": "3_6_months",
+    "requirement": "Wants store-level sales reporting; unclear whether CRM is the right answer.",
+    "sales_team": "@ref:TEAM-0006",
+    "salutation": "ms",
+    "territory": "@ref:TERR-0005"
    },
-   "due_days": -2
+   "due_days": 4
   },
   {
    "type": "crm_lead",
    "reference": "LEAD-2026-00005",
-   "subject_en": "Omar",
-   "subject_ar": "Omar",
-   "state": "new",
-   "priority": "",
-   "sensitivity": "",
-   "source": "",
-   "assigned": true,
-   "values": {
-    "email": "omar@example.com",
-    "q_fit": "low",
-    "mobile": "+966500000022",
-    "q_need": "none",
-    "q_budget": "unknown",
-    "lead_score": 6,
-    "q_timeline": "later",
-    "lead_source": "referral",
-    "next_action": "Confirm budget holder and timeline",
-    "q_authority": "unknown",
-    "last_name_en": "",
-    "first_name_en": "Omar",
-    "q_requirement": "unknown",
-    "last_contact_date": "@days:-6",
-    "organization_name": "Sahab Technologies"
-   },
-   "due_days": -1
-  },
-  {
-   "type": "crm_lead",
-   "reference": "LEAD-2026-00006",
-   "subject_en": "Khalid Al Amri",
-   "subject_ar": "",
-   "state": "new",
+   "subject_en": "Omar Al Zamil",
+   "subject_ar": "عمر الزامل",
+   "state": "disqualified",
    "priority": "",
    "sensitivity": "",
    "source": "",
    "assigned": true,
    "values": {
     "city": "Riyadh",
-    "email": "khalid@nesma.sa",
-    "mobile": "+966 51 111 1111",
     "country": "sa",
-    "remarks": "Demo record for the walkthrough.",
+    "customer_segment": "smb",
+    "email": "omar.zamil@sahab-technologies.example",
+    "first_name_en": "Omar",
+    "industry": "technology",
+    "language": "arabic",
+    "last_contact_date": "@days:-34",
+    "last_name_en": "Al Zamil",
+    "lead_rating": "cold",
+    "lead_score": 12,
+    "lead_source": "referral",
+    "lost_reason": "no_budget",
+    "mobile": "+966511142422",
+    "organization_name": "Sahab Technologies",
+    "q_authority": "unknown",
+    "q_budget": "unknown",
+    "q_fit": "low",
+    "q_need": "none",
+    "q_requirement": "unknown",
+    "q_timeline": "later",
+    "remarks": "Four people, building their own tool. No budget this year or next.",
+    "sales_team": "@ref:TEAM-0006",
+    "salutation": "mr",
+    "territory": "@ref:TERR-0004"
+   }
+  },
+  {
+   "type": "crm_lead",
+   "reference": "LEAD-2026-00006",
+   "subject_en": "Khalid Al Amri",
+   "subject_ar": "خالد العمري",
+   "state": "contacted",
+   "priority": "",
+   "sensitivity": "",
+   "source": "",
+   "assigned": true,
+   "values": {
+    "campaign": "@ref:CMP-2026-003",
+    "city": "Riyadh",
+    "country": "sa",
+    "customer_segment": "enterprise",
+    "email": "khalid.amri@nesma-contracting.example",
+    "estimated_budget": 1800000,
+    "expected_purchase_date": "@days:150",
+    "first_name_en": "Khalid",
     "industry": "construction",
     "language": "arabic",
-    "territory": "@ref:TERR-0004",
-    "lead_score": 0,
+    "last_contact_date": "@days:-21",
+    "last_name_en": "Al Amri",
+    "lead_rating": "warm",
+    "lead_score": 57,
+    "lead_source": "exhibition",
+    "mobile": "+966511212633",
+    "next_action": "Follow up on the quotation sent after the stand meeting.",
+    "organization_name": "Nesma Contracting",
+    "q_authority": "influencer",
+    "q_budget": "estimated",
+    "q_fit": "high",
+    "q_need": "confirmed",
+    "q_requirement": "partially_defined",
+    "q_timeline": "3_6_months",
+    "requirement": "Replace a spreadsheet-based pipeline with a managed CRM.",
     "sales_team": "@ref:TEAM-0003",
     "salutation": "mr",
-    "lead_rating": "hot",
-    "lead_source": "exhibition",
-    "next_action": "Follow up on the quotation sent",
-    "requirement": "Replace a spreadsheet-based pipeline with a managed CRM.",
-    "last_name_en": "Al Amri",
-    "first_name_en": "Khalid",
-    "customer_segment": "enterprise",
-    "estimated_budget": 1800000,
-    "last_contact_date": "@days:-7",
-    "organization_name": "Nesma Contracting",
-    "expected_purchase_date": "@days:54"
+    "territory": "@ref:TERR-0004"
    },
-   "due_days": 0
+   "due_days": 9
   },
   {
    "type": "crm_lead",
    "reference": "LEAD-2026-00007",
    "subject_en": "Sara Al Juhani",
-   "subject_ar": "",
+   "subject_ar": "سارة الجهني",
    "state": "new",
    "priority": "",
    "sensitivity": "",
@@ -941,27 +1384,30 @@
    "assigned": true,
    "values": {
     "city": "Jeddah",
-    "email": "sara@red.sa",
-    "mobile": "+966 51 111 1111",
     "country": "sa",
-    "remarks": "Demo record for the walkthrough.",
-    "industry": "retail",
-    "language": "arabic",
-    "territory": "@ref:TERR-0005",
-    "lead_score": 0,
-    "sales_team": "@ref:TEAM-0003",
-    "salutation": "ms",
-    "lead_rating": "warm",
-    "lead_source": "web_form",
-    "next_action": "Arrange a site survey",
-    "requirement": "Replace a spreadsheet-based pipeline with a managed CRM.",
-    "last_name_en": "Al Juhani",
-    "first_name_en": "Sara",
     "customer_segment": "mid_market",
-    "estimated_budget": 640000,
-    "last_contact_date": "@days:-8",
+    "email": "sara.juhani@red-sea-hospitality.example",
+    "first_name_en": "Sara",
+    "industry": "other",
+    "language": "arabic",
+    "last_contact_date": "@days:-1",
+    "last_name_en": "Al Juhani",
+    "lead_rating": "cold",
+    "lead_score": 18,
+    "lead_source": "web_form",
+    "mobile": "+966511282844",
+    "next_action": "First call - web form only says 'pricing'.",
     "organization_name": "Red Sea Hospitality",
-    "expected_purchase_date": "@days:54"
+    "q_authority": "unknown",
+    "q_budget": "unknown",
+    "q_fit": "medium",
+    "q_need": "potential",
+    "q_requirement": "unknown",
+    "q_timeline": "later",
+    "requirement": "Downloaded the pricing page. Nothing else known.",
+    "sales_team": "@ref:TEAM-0006",
+    "salutation": "ms",
+    "territory": "@ref:TERR-0005"
    },
    "due_days": 1
   },
@@ -969,71 +1415,81 @@
    "type": "crm_lead",
    "reference": "LEAD-2026-00008",
    "subject_en": "Omar Al Balawi",
-   "subject_ar": "",
-   "state": "new",
+   "subject_ar": "عمر البلوي",
+   "state": "contacted",
    "priority": "",
    "sensitivity": "",
    "source": "",
    "assigned": true,
    "values": {
     "city": "Dammam",
-    "email": "omar@gulf.sa",
-    "mobile": "+966 51 111 1111",
     "country": "sa",
-    "remarks": "Demo record for the walkthrough.",
+    "customer_segment": "mid_market",
+    "email": "omar.balawi@gulf-freight-systems.example",
+    "estimated_budget": 900000,
+    "expected_purchase_date": "@days:90",
+    "first_name_en": "Omar",
     "industry": "logistics",
     "language": "arabic",
-    "territory": "@ref:TERR-0006",
-    "lead_score": 0,
+    "last_contact_date": "@days:-8",
+    "last_name_en": "Al Balawi",
+    "lead_rating": "warm",
+    "lead_score": 64,
+    "lead_source": "referral",
+    "mobile": "+966511353055",
+    "next_action": "Overdue - send the integration note promised on the call.",
+    "organization_name": "Gulf Freight Systems",
+    "q_authority": "decision_maker",
+    "q_budget": "estimated",
+    "q_fit": "high",
+    "q_need": "confirmed",
+    "q_requirement": "partially_defined",
+    "q_timeline": "1_3_months",
+    "requirement": "Needs the CRM to read their existing freight system.",
     "sales_team": "@ref:TEAM-0003",
     "salutation": "mr",
-    "lead_rating": "hot",
-    "lead_source": "referral",
-    "next_action": "Send company profile and price list",
-    "requirement": "Replace a spreadsheet-based pipeline with a managed CRM.",
-    "last_name_en": "Al Balawi",
-    "first_name_en": "Omar",
-    "customer_segment": "mid_market",
-    "estimated_budget": 920000,
-    "last_contact_date": "@days:-9",
-    "organization_name": "Gulf Freight Systems",
-    "expected_purchase_date": "@days:54"
+    "territory": "@ref:TERR-0006"
    },
-   "due_days": 2
+   "due_days": -2
   },
   {
    "type": "crm_lead",
    "reference": "LEAD-2026-00009",
    "subject_en": "Hind Al Rashid",
-   "subject_ar": "",
-   "state": "new",
+   "subject_ar": "هند الراشد",
+   "state": "assigned",
    "priority": "",
    "sensitivity": "",
    "source": "",
    "assigned": true,
    "values": {
     "city": "Dhahran",
-    "email": "hind@aramco.sa",
-    "mobile": "+966 51 111 1111",
     "country": "sa",
-    "remarks": "Demo record for the walkthrough.",
+    "customer_segment": "enterprise",
+    "email": "hind.rashid@aramco-digital-ventures.example",
+    "estimated_budget": 1500000,
+    "expected_purchase_date": "@days:180",
+    "first_name_en": "Hind",
     "industry": "oil_gas",
     "language": "arabic",
-    "territory": "@ref:TERR-0006",
-    "lead_score": 0,
+    "last_contact_date": "@days:-4",
+    "last_name_en": "Al Rashid",
+    "lead_rating": "warm",
+    "lead_score": 38,
+    "lead_source": "partner",
+    "mobile": "+966511423266",
+    "next_action": "Partner intro call booked; confirm the agenda.",
+    "organization_name": "Aramco Digital Ventures",
+    "q_authority": "influencer",
+    "q_budget": "unknown",
+    "q_fit": "high",
+    "q_need": "potential",
+    "q_requirement": "unknown",
+    "q_timeline": "3_6_months",
+    "requirement": "Passed over by the partner. Scope not yet discussed with us.",
     "sales_team": "@ref:TEAM-0003",
     "salutation": "ms",
-    "lead_rating": "hot",
-    "lead_source": "partner",
-    "next_action": "Schedule technical discovery call",
-    "requirement": "Replace a spreadsheet-based pipeline with a managed CRM.",
-    "last_name_en": "Al Rashid",
-    "first_name_en": "Hind",
-    "customer_segment": "enterprise",
-    "estimated_budget": 3400000,
-    "last_contact_date": "@days:-10",
-    "organization_name": "Aramco Digital Ventures",
-    "expected_purchase_date": "@days:54"
+    "territory": "@ref:TERR-0006"
    },
    "due_days": 3
   },
@@ -1041,7 +1497,7 @@
    "type": "crm_lead",
    "reference": "LEAD-2026-00010",
    "subject_en": "Bander Al Otaibi",
-   "subject_ar": "",
+   "subject_ar": "بندر العتيبي",
    "state": "new",
    "priority": "",
    "sensitivity": "",
@@ -1049,143 +1505,163 @@
    "assigned": true,
    "values": {
     "city": "Buraydah",
-    "email": "bander@qassim.sa",
-    "mobile": "+966 51 111 1111",
     "country": "sa",
-    "remarks": "Demo record for the walkthrough.",
-    "industry": "manufacturing",
-    "language": "arabic",
-    "territory": "@ref:TERR-0004",
-    "lead_score": 0,
-    "sales_team": "@ref:TEAM-0003",
-    "salutation": "mr",
-    "lead_rating": "cold",
-    "lead_source": "inbound_call",
-    "next_action": "Share reference sites in the same sector",
-    "requirement": "Replace a spreadsheet-based pipeline with a managed CRM.",
-    "last_name_en": "Al Otaibi",
-    "first_name_en": "Bander",
     "customer_segment": "smb",
-    "estimated_budget": 210000,
-    "last_contact_date": "@days:-11",
+    "email": "bander.otaibi@qassim-agri-holding.example",
+    "first_name_en": "Bander",
+    "industry": "other",
+    "language": "arabic",
+    "last_contact_date": "@days:-2",
+    "last_name_en": "Al Otaibi",
+    "lead_rating": "cold",
+    "lead_score": 22,
+    "lead_source": "inbound_call",
+    "mobile": "+966511493477",
+    "next_action": "Call back to find out what they actually need.",
     "organization_name": "Qassim Agri Holding",
-    "expected_purchase_date": "@days:54"
+    "q_authority": "unknown",
+    "q_budget": "unknown",
+    "q_fit": "low",
+    "q_need": "potential",
+    "q_requirement": "unknown",
+    "q_timeline": "later",
+    "requirement": "Called the switchboard asking whether we do field sales tracking.",
+    "sales_team": "@ref:TEAM-0006",
+    "salutation": "mr",
+    "territory": "@ref:TERR-0004"
    },
-   "due_days": 4
+   "due_days": 6
   },
   {
    "type": "crm_lead",
    "reference": "LEAD-2026-00011",
    "subject_en": "Dalal Al Sudairy",
-   "subject_ar": "",
-   "state": "new",
+   "subject_ar": "دلال السديري",
+   "state": "converted",
    "priority": "",
    "sensitivity": "",
    "source": "",
    "assigned": true,
    "values": {
-    "city": "Riyadh",
-    "email": "dalal@future.sa",
-    "mobile": "+966 51 111 1111",
+    "account": "@ref:ACC-00010",
+    "campaign": "@ref:CMP-2026-006",
+    "city": "Hail",
+    "contact": "@ref:CON-00011",
     "country": "sa",
-    "remarks": "Demo record for the walkthrough.",
+    "customer_segment": "smb",
+    "email": "dalal.sudairy@hail-education-trust.example",
+    "estimated_budget": 530000,
+    "first_name_en": "Dalal",
     "industry": "education",
     "language": "arabic",
-    "territory": "@ref:TERR-0004",
-    "lead_score": 0,
-    "sales_team": "@ref:TEAM-0003",
-    "salutation": "ms",
-    "lead_rating": "warm",
-    "lead_source": "campaign",
-    "next_action": "Confirm budget holder and timeline",
-    "requirement": "Replace a spreadsheet-based pipeline with a managed CRM.",
+    "last_contact_date": "@days:-62",
     "last_name_en": "Al Sudairy",
-    "first_name_en": "Dalal",
-    "customer_segment": "mid_market",
-    "estimated_budget": 480000,
-    "last_contact_date": "@days:-12",
-    "organization_name": "Future Schools Network",
-    "expected_purchase_date": "@days:54"
-   },
-   "due_days": -4
+    "lead_rating": "hot",
+    "lead_score": 97,
+    "lead_source": "campaign",
+    "mobile": "+966511563688",
+    "opportunity": "@ref:OPP-2026-00015",
+    "organization_name": "Hail Education Trust",
+    "q_authority": "decision_maker",
+    "q_budget": "confirmed",
+    "q_fit": "high",
+    "q_need": "confirmed",
+    "q_requirement": "clearly_defined",
+    "q_timeline": "immediate",
+    "remarks": "Converted to the campus network upgrade, which closed won.",
+    "sales_team": "@ref:TEAM-0006",
+    "salutation": "ms",
+    "territory": "@ref:TERR-0005"
+   }
   },
   {
    "type": "crm_lead",
    "reference": "LEAD-2026-00012",
    "subject_en": "Majed Al Harthy",
-   "subject_ar": "",
-   "state": "new",
+   "subject_ar": "ماجد الحارثي",
+   "state": "contacted",
    "priority": "",
    "sensitivity": "",
    "source": "",
    "assigned": true,
    "values": {
     "city": "Taif",
-    "email": "majed@taif.sa",
-    "mobile": "+966 51 111 1111",
     "country": "sa",
-    "remarks": "Demo record for the walkthrough.",
+    "customer_segment": "mid_market",
+    "email": "majed.harthy@taif-medical-supplies.example",
+    "estimated_budget": 600000,
+    "expected_purchase_date": "@days:110",
+    "first_name_en": "Majed",
     "industry": "healthcare",
     "language": "arabic",
-    "territory": "@ref:TERR-0005",
-    "lead_score": 0,
-    "sales_team": "@ref:TEAM-0003",
-    "salutation": "mr",
-    "lead_rating": "cold",
-    "lead_source": "whatsapp",
-    "next_action": "Follow up on the quotation sent",
-    "requirement": "Replace a spreadsheet-based pipeline with a managed CRM.",
+    "last_contact_date": "@days:-11",
     "last_name_en": "Al Harthy",
-    "first_name_en": "Majed",
-    "customer_segment": "smb",
-    "estimated_budget": 160000,
-    "last_contact_date": "@days:-13",
+    "lead_rating": "warm",
+    "lead_score": 51,
+    "lead_source": "whatsapp",
+    "mobile": "+966511633899",
+    "next_action": "Overdue - they asked for a reference in the same sector.",
     "organization_name": "Taif Medical Supplies",
-    "expected_purchase_date": "@days:54"
+    "q_authority": "influencer",
+    "q_budget": "estimated",
+    "q_fit": "medium",
+    "q_need": "confirmed",
+    "q_requirement": "partially_defined",
+    "q_timeline": "3_6_months",
+    "requirement": "Wants to see a healthcare customer before going further.",
+    "sales_team": "@ref:TEAM-0006",
+    "salutation": "mr",
+    "territory": "@ref:TERR-0005"
    },
-   "due_days": -3
+   "due_days": -1
   },
   {
    "type": "crm_lead",
    "reference": "LEAD-2026-00013",
    "subject_en": "Aisha Al Nasser",
-   "subject_ar": "",
-   "state": "new",
+   "subject_ar": "عائشة الناصر",
+   "state": "lost",
    "priority": "",
    "sensitivity": "",
    "source": "",
    "assigned": true,
    "values": {
     "city": "Riyadh",
-    "email": "aisha@vision.sa",
-    "mobile": "+966 51 111 1111",
+    "competitors": [
+     "@ref:COMP-0005"
+    ],
     "country": "sa",
-    "remarks": "Demo record for the walkthrough.",
+    "customer_segment": "enterprise",
+    "email": "aisha.nasser@vision-telecom.example",
+    "estimated_budget": 1100000,
+    "first_name_en": "Aisha",
     "industry": "telecom",
     "language": "arabic",
-    "territory": "@ref:TERR-0004",
-    "lead_score": 0,
+    "last_contact_date": "@days:-47",
+    "last_name_en": "Al Nasser",
+    "lead_rating": "cold",
+    "lead_score": 29,
+    "lead_source": "outbound",
+    "lost_reason": "competitor",
+    "mobile": "+966511704110",
+    "organization_name": "Vision Telecom",
+    "q_authority": "unknown",
+    "q_budget": "estimated",
+    "q_fit": "medium",
+    "q_need": "potential",
+    "q_requirement": "unknown",
+    "q_timeline": "later",
+    "remarks": "Signed a group-wide agreement with Salesforce before we reached the decision maker.",
     "sales_team": "@ref:TEAM-0003",
     "salutation": "ms",
-    "lead_rating": "warm",
-    "lead_source": "outbound",
-    "next_action": "Arrange a site survey",
-    "requirement": "Replace a spreadsheet-based pipeline with a managed CRM.",
-    "last_name_en": "Al Nasser",
-    "first_name_en": "Aisha",
-    "customer_segment": "enterprise",
-    "estimated_budget": 2600000,
-    "last_contact_date": "@days:-3",
-    "organization_name": "Vision Telecom",
-    "expected_purchase_date": "@days:54"
-   },
-   "due_days": -2
+    "territory": "@ref:TERR-0004"
+   }
   },
   {
    "type": "crm_lead",
    "reference": "LEAD-2026-00014",
    "subject_en": "Turki Al Suwailem",
-   "subject_ar": "",
+   "subject_ar": "تركي السويلم",
    "state": "new",
    "priority": "",
    "sensitivity": "",
@@ -1193,663 +1669,440 @@
    "assigned": true,
    "values": {
     "city": "Najran",
-    "email": "turki@najran.sa",
-    "mobile": "+966 51 111 1111",
     "country": "sa",
-    "remarks": "Demo record for the walkthrough.",
-    "industry": "manufacturing",
-    "language": "arabic",
-    "territory": "@ref:TERR-0006",
-    "lead_score": 0,
-    "sales_team": "@ref:TEAM-0003",
-    "salutation": "mr",
-    "lead_rating": "cold",
-    "lead_source": "email",
-    "next_action": "Send company profile and price list",
-    "requirement": "Replace a spreadsheet-based pipeline with a managed CRM.",
-    "last_name_en": "Al Suwailem",
-    "first_name_en": "Turki",
     "customer_segment": "mid_market",
-    "estimated_budget": 540000,
-    "last_contact_date": "@days:-4",
+    "email": "turki.suwailem@najran-mining-co.example",
+    "first_name_en": "Turki",
+    "industry": "other",
+    "language": "arabic",
+    "last_contact_date": "@days:-5",
+    "last_name_en": "Al Suwailem",
+    "lead_rating": "cold",
+    "lead_score": 25,
+    "lead_source": "email",
+    "mobile": "+966511774321",
+    "next_action": "Reply to the enquiry and offer a call.",
     "organization_name": "Najran Mining Co",
-    "expected_purchase_date": "@days:54"
+    "q_authority": "unknown",
+    "q_budget": "unknown",
+    "q_fit": "low",
+    "q_need": "potential",
+    "q_requirement": "unknown",
+    "q_timeline": "later",
+    "requirement": "Emailed asking for a brochure.",
+    "sales_team": "@ref:TEAM-0006",
+    "salutation": "mr",
+    "territory": "@ref:TERR-0005"
    },
-   "due_days": -1
+   "due_days": 7
   },
   {
    "type": "crm_lead",
    "reference": "LEAD-2026-00015",
    "subject_en": "Latifa Al Hamad",
-   "subject_ar": "",
-   "state": "new",
+   "subject_ar": "لطيفة الحمد",
+   "state": "nurturing",
    "priority": "",
    "sensitivity": "",
    "source": "",
    "assigned": true,
    "values": {
     "city": "Riyadh",
-    "email": "latifa@smart.sa",
-    "mobile": "+966 51 111 1111",
     "country": "sa",
-    "remarks": "Demo record for the walkthrough.",
+    "customer_segment": "government",
+    "email": "latifa.hamad@smart-city-authority.example",
+    "estimated_budget": 2000000,
+    "expected_purchase_date": "@days:240",
+    "first_name_en": "Latifa",
     "industry": "government",
     "language": "arabic",
-    "territory": "@ref:TERR-0004",
-    "lead_score": 0,
-    "sales_team": "@ref:TEAM-0003",
-    "salutation": "ms",
-    "lead_rating": "hot",
-    "lead_source": "partner",
-    "next_action": "Schedule technical discovery call",
-    "requirement": "Replace a spreadsheet-based pipeline with a managed CRM.",
+    "last_contact_date": "@days:-17",
     "last_name_en": "Al Hamad",
-    "first_name_en": "Latifa",
-    "customer_segment": "government",
-    "estimated_budget": 4100000,
-    "last_contact_date": "@days:-5",
+    "lead_rating": "warm",
+    "lead_score": 46,
+    "lead_source": "partner",
+    "mobile": "+966511844532",
+    "next_action": "Keep warm until the next budget cycle opens.",
     "organization_name": "Smart City Authority",
-    "expected_purchase_date": "@days:54"
+    "q_authority": "influencer",
+    "q_budget": "unknown",
+    "q_fit": "high",
+    "q_need": "confirmed",
+    "q_requirement": "partially_defined",
+    "q_timeline": "later",
+    "requirement": "Real interest, no funding line until the next cycle.",
+    "sales_team": "@ref:TEAM-0007",
+    "salutation": "ms",
+    "territory": "@ref:TERR-0004"
    },
-   "due_days": 0
+   "due_days": 12
   },
   {
    "type": "crm_meeting",
    "reference": "MTG-00003",
    "subject_en": "Discovery workshop",
-   "subject_ar": "",
-   "state": "scheduled",
+   "subject_ar": "ورشة استكشاف",
+   "state": "completed",
    "priority": "",
    "sensitivity": "",
    "source": "",
    "assigned": true,
    "values": {
-    "end": "@days:-4@time:11:00",
-    "notes": "Demo record for the walkthrough.",
-    "agenda": "Walk the customer through scope, timeline and pricing.",
     "account": "@ref:ACC-00005",
-    "location": "Riyadh HQ",
-    "opportunity": "@ref:OPP-2026-00005",
-    "meeting_type": "meeting",
+    "action_items": "Send the dispatch module pricing; arrange a reference call.",
+    "agenda": "Understand the dispatch workflow and who signs off on it.",
+    "decisions": "Agreed to scope 36 vehicles rather than the whole fleet.",
+    "end": "@days:-24@time:11:00",
     "followup_date": "@days:3@time:09:00",
     "internal_participants": [
      "@user:owner"
-    ]
+    ],
+    "location": "Riyadh HQ",
+    "meeting_type": "meeting",
+    "opportunity": "@ref:OPP-2026-00014"
    },
-   "due_days": -4
+   "due_days": -24,
+   "due_time": "09:00",
+   "closed_days": -24,
+   "closed_time": "11:00"
   },
   {
    "type": "crm_meeting",
    "reference": "MTG-00004",
    "subject_en": "Product demo - pipeline module",
-   "subject_ar": "",
-   "state": "scheduled",
+   "subject_ar": "عرض المنتج - وحدة خط الفرص",
+   "state": "completed",
    "priority": "",
    "sensitivity": "",
    "source": "",
    "assigned": true,
    "values": {
-    "end": "@days:-2@time:11:00",
-    "notes": "Demo record for the walkthrough.",
-    "agenda": "Walk the customer through scope, timeline and pricing.",
     "account": "@ref:ACC-00007",
-    "location": "Teams",
-    "opportunity": "@ref:OPP-2026-00010",
-    "meeting_type": "demo",
-    "followup_date": "@days:5@time:09:00",
+    "action_items": "Draft the approval paper; confirm the billing export format.",
+    "agenda": "Walk the finance committee through forecasting and per-tenant billing.",
+    "decisions": "Committee asked for the approval paper by month end.",
+    "end": "@days:-9@time:11:30",
+    "followup_date": "@days:4@time:09:00",
     "internal_participants": [
      "@user:owner"
-    ]
+    ],
+    "location": "Teams",
+    "meeting_type": "demo",
+    "opportunity": "@ref:OPP-2026-00010"
    },
-   "due_days": -2
+   "due_days": -9,
+   "due_time": "10:00",
+   "closed_days": -9,
+   "closed_time": "11:30"
   },
   {
    "type": "crm_meeting",
    "reference": "MTG-00005",
    "subject_en": "Site survey",
-   "subject_ar": "",
-   "state": "scheduled",
+   "subject_ar": "معاينة الموقع",
+   "state": "cancelled",
    "priority": "",
    "sensitivity": "",
    "source": "",
    "assigned": true,
    "values": {
-    "end": "@days:0@time:11:00",
-    "notes": "Demo record for the walkthrough.",
-    "agenda": "Walk the customer through scope, timeline and pricing.",
     "account": "@ref:ACC-00008",
-    "location": "Jubail plant",
-    "opportunity": "@ref:OPP-2026-00007",
-    "meeting_type": "site_visit",
-    "followup_date": "@days:7@time:09:00",
+    "agenda": "Walk the jetty perimeter and confirm camera positions.",
+    "end": "@days:-3@time:12:00",
     "internal_participants": [
      "@user:owner"
-    ]
+    ],
+    "location": "Jubail plant",
+    "meeting_type": "site_visit",
+    "notes": "Cancelled by the plant the evening before - shutdown brought forward. To be rebooked.",
+    "opportunity": "@ref:OPP-2026-00008"
    },
-   "due_days": 0
+   "due_days": -3,
+   "due_time": "08:00",
+   "closed_days": -3,
+   "closed_time": "12:00"
   },
   {
    "type": "crm_meeting",
    "reference": "MTG-00006",
    "subject_en": "Commercial proposal review",
-   "subject_ar": "",
+   "subject_ar": "مراجعة العرض التجاري",
    "state": "scheduled",
    "priority": "",
    "sensitivity": "",
    "source": "",
    "assigned": true,
    "values": {
-    "end": "@days:3@time:11:00",
-    "notes": "Demo record for the walkthrough.",
-    "agenda": "Walk the customer through scope, timeline and pricing.",
     "account": "@ref:ACC-00009",
-    "location": "Riyadh HQ",
-    "opportunity": "@ref:OPP-2026-00011",
-    "meeting_type": "presentation",
-    "followup_date": "@days:10@time:09:00",
+    "agenda": "Present the revised pricing against the published tender schedule.",
+    "end": "@days:2@time:15:30",
+    "followup_date": "@days:9@time:09:00",
     "internal_participants": [
      "@user:owner"
-    ]
+    ],
+    "location": "Riyadh HQ",
+    "meeting_type": "presentation",
+    "opportunity": "@ref:OPP-2026-00011"
    },
-   "due_days": 3
+   "due_days": 2,
+   "due_time": "14:00"
   },
   {
    "type": "crm_meeting",
    "reference": "MTG-00007",
    "subject_en": "Technical deep dive",
-   "subject_ar": "",
+   "subject_ar": "جلسة فنية تفصيلية",
    "state": "scheduled",
    "priority": "",
    "sensitivity": "",
    "source": "",
    "assigned": true,
    "values": {
-    "end": "@days:5@time:11:00",
-    "notes": "Demo record for the walkthrough.",
-    "agenda": "Walk the customer through scope, timeline and pricing.",
     "account": "@ref:ACC-00006",
-    "location": "Teams",
-    "opportunity": "@ref:OPP-2026-00013",
-    "meeting_type": "meeting",
-    "followup_date": "@days:12@time:09:00",
+    "agenda": "Telemetry architecture and how it reaches the weighbridge system.",
+    "end": "@days:6@time:12:00",
+    "followup_date": "@days:13@time:09:00",
     "internal_participants": [
      "@user:owner"
-    ]
+    ],
+    "location": "Teams",
+    "meeting_type": "meeting",
+    "opportunity": "@ref:OPP-2026-00006"
    },
-   "due_days": 5
+   "due_days": 6,
+   "due_time": "10:00"
   },
   {
    "type": "crm_meeting",
    "reference": "MTG-00008",
    "subject_en": "Contract walkthrough",
-   "subject_ar": "",
+   "subject_ar": "استعراض العقد",
    "state": "scheduled",
-   "priority": "",
-   "sensitivity": "",
-   "source": "",
-   "assigned": true,
-   "values": {
-    "end": "@days:9@time:11:00",
-    "notes": "Demo record for the walkthrough.",
-    "agenda": "Walk the customer through scope, timeline and pricing.",
-    "account": "@ref:ACC-00010",
-    "location": "Hail office",
-    "opportunity": "@ref:OPP-2026-00015",
-    "meeting_type": "meeting",
-    "followup_date": "@days:16@time:09:00",
-    "internal_participants": [
-     "@user:owner"
-    ]
-   },
-   "due_days": 9
-  },
-  {
-   "type": "crm_opportunity",
-   "reference": "OPP-2026-00003",
-   "subject_en": "Fleet renewal programme",
-   "subject_ar": "برنامج تجديد الأسطول",
-   "state": "new_opportunity",
    "priority": "",
    "sensitivity": "",
    "source": "",
    "assigned": true,
    "values": {
     "account": "@ref:ACC-00004",
-    "currency": "sar",
-    "probability": 60,
-    "exchange_rate": 1,
-    "expected_value": 1800000,
-    "weighted_value": 1080000,
-    "opportunity_type": "new_business",
-    "forecast_category": "pipeline",
-    "expected_value_base": 1800000
+    "agenda": "Read the framework agreement through with procurement and legal.",
+    "end": "@days:13@time:12:00",
+    "followup_date": "@days:20@time:09:00",
+    "internal_participants": [
+     "@user:owner"
+    ],
+    "location": "Dammam depot",
+    "meeting_type": "meeting",
+    "opportunity": "@ref:OPP-2026-00003"
    },
-   "due_days": 91
+   "due_days": 13,
+   "due_time": "11:00"
   },
   {
-   "type": "crm_opportunity",
-   "reference": "OPP-2026-00004",
-   "subject_en": "Warehouse automation phase 1",
-   "subject_ar": "أتمتة المستودعات",
-   "state": "discovery",
+   "type": "crm_call_log",
+   "reference": "CALL-00002",
+   "subject_en": "Outbound call with Noura Al Harbi",
+   "subject_ar": "",
+   "state": "active",
+   "priority": "",
+   "sensitivity": "",
+   "source": "",
+   "assigned": true,
+   "values": {
+    "account": "@ref:ACC-00005",
+    "call_time": "@days:-31@time:11:00",
+    "contact": "@ref:CON-00005",
+    "direction": "outbound",
+    "duration_min": 12,
+    "next_action": "Send the clinical module datasheet",
+    "notes": "Walked through nurse paging. Interested but waiting on the clinic handover.",
+    "opportunity": "@ref:OPP-2026-00012",
+    "outcome": "connected"
+   }
+  },
+  {
+   "type": "crm_call_log",
+   "reference": "CALL-00003",
+   "subject_en": "Inbound call with Faisal Al Qahtani",
+   "subject_ar": "",
+   "state": "active",
+   "priority": "",
+   "sensitivity": "",
+   "source": "",
+   "assigned": true,
+   "values": {
+    "account": "@ref:ACC-00005",
+    "call_time": "@days:-26@time:09:30",
+    "contact": "@ref:CON-00006",
+    "direction": "inbound",
+    "duration_min": 22,
+    "next_action": "Schedule the integration review",
+    "notes": "Called in about the dispatch integration. Budget confirmed on the call.",
+    "opportunity": "@ref:OPP-2026-00014",
+    "outcome": "qualified"
+   }
+  },
+  {
+   "type": "crm_call_log",
+   "reference": "CALL-00004",
+   "subject_en": "Outbound call with Abdullah Al Shehri",
+   "subject_ar": "",
+   "state": "active",
+   "priority": "",
+   "sensitivity": "",
+   "source": "",
+   "assigned": true,
+   "values": {
+    "account": "@ref:ACC-00006",
+    "call_time": "@days:-21@time:13:15",
+    "contact": "@ref:CON-00007",
+    "direction": "outbound",
+    "duration_min": 3,
+    "next_action": "Call back Sunday morning",
+    "notes": "In a plant meeting. Asked for Sunday before 9.",
+    "opportunity": "@ref:OPP-2026-00006",
+    "outcome": "callback_required"
+   }
+  },
+  {
+   "type": "crm_call_log",
+   "reference": "CALL-00005",
+   "subject_en": "Outbound call with Lama Al Subaie",
+   "subject_ar": "",
+   "state": "active",
+   "priority": "",
+   "sensitivity": "",
+   "source": "",
+   "assigned": true,
+   "values": {
+    "account": "@ref:ACC-00007",
+    "call_time": "@days:-17@time:10:00",
+    "contact": "@ref:CON-00008",
+    "direction": "outbound",
+    "duration_min": 18,
+    "next_action": "Share the pilot pricing",
+    "notes": "Went through the committee timetable and what the paper needs to say.",
+    "opportunity": "@ref:OPP-2026-00010",
+    "outcome": "connected"
+   }
+  },
+  {
+   "type": "crm_call_log",
+   "reference": "CALL-00006",
+   "subject_en": "Inbound call with Yousef Al Ghamdi",
+   "subject_ar": "",
+   "state": "active",
+   "priority": "",
+   "sensitivity": "",
+   "source": "",
+   "assigned": true,
+   "values": {
+    "account": "@ref:ACC-00008",
+    "call_time": "@days:-14@time:15:45",
+    "contact": "@ref:CON-00009",
+    "direction": "inbound",
+    "duration_min": 9,
+    "next_action": "Book the cutover planning session",
+    "notes": "Wanted reassurance the plant stays up during the cutover.",
+    "opportunity": "@ref:OPP-2026-00007",
+    "outcome": "connected"
+   }
+  },
+  {
+   "type": "crm_call_log",
+   "reference": "CALL-00007",
+   "subject_en": "Outbound call with Reem Al Mutairi",
+   "subject_ar": "",
+   "state": "active",
+   "priority": "",
+   "sensitivity": "",
+   "source": "",
+   "assigned": true,
+   "values": {
+    "account": "@ref:ACC-00009",
+    "call_time": "@days:-11@time:08:30",
+    "contact": "@ref:CON-00010",
+    "direction": "outbound",
+    "duration_min": 0,
+    "next_action": "Retry after the weekend",
+    "notes": "No answer on the direct line.",
+    "opportunity": "@ref:OPP-2026-00011",
+    "outcome": "no_answer"
+   },
+   "due_days": -8
+  },
+  {
+   "type": "crm_call_log",
+   "reference": "CALL-00008",
+   "subject_en": "Outbound call with Sultan Al Dosari",
+   "subject_ar": "",
+   "state": "active",
+   "priority": "",
+   "sensitivity": "",
+   "source": "",
+   "assigned": true,
+   "values": {
+    "account": "@ref:ACC-00010",
+    "call_time": "@days:-9@time:12:00",
+    "contact": "@ref:CON-00011",
+    "direction": "outbound",
+    "duration_min": 14,
+    "next_action": "Send the handover certificate",
+    "notes": "Post-installation check. Happy with the four buildings.",
+    "opportunity": "@ref:OPP-2026-00015",
+    "outcome": "connected"
+   },
+   "due_days": -6
+  },
+  {
+   "type": "crm_call_log",
+   "reference": "CALL-00009",
+   "subject_en": "Inbound call with Maha Al Zahrani",
+   "subject_ar": "",
+   "state": "active",
+   "priority": "",
+   "sensitivity": "",
+   "source": "",
+   "assigned": true,
+   "values": {
+    "account": "@ref:ACC-00008",
+    "call_time": "@days:-6@time:16:00",
+    "contact": "@ref:CON-00012",
+    "direction": "inbound",
+    "duration_min": 7,
+    "next_action": "Confirm the contract annexes",
+    "notes": "Contracts office chasing annex B. Jetty scope still unfunded.",
+    "opportunity": "@ref:OPP-2026-00008",
+    "outcome": "connected"
+   },
+   "due_days": -3
+  },
+  {
+   "type": "crm_call_log",
+   "reference": "CALL-00010",
+   "subject_en": "Outbound call with Mishal Al Otaibi",
+   "subject_ar": "",
+   "state": "active",
    "priority": "",
    "sensitivity": "",
    "source": "",
    "assigned": true,
    "values": {
     "account": "@ref:ACC-00003",
-    "currency": "sar",
-    "probability": 35,
-    "requirement": "Discovery workshop booked with the operations team.",
-    "exchange_rate": 1,
-    "expected_value": 950000,
-    "weighted_value": 332500,
-    "estimated_value": 250000,
-    "primary_contact": "@ref:CON-00004",
-    "opportunity_type": "new_business",
-    "forecast_category": "pipeline",
-    "expected_value_base": 950000
+    "call_time": "@days:-4@time:09:00",
+    "contact": "@ref:CON-00003",
+    "direction": "outbound",
+    "duration_min": 0,
+    "next_action": "Try the switchboard instead",
+    "notes": "Line busy twice.",
+    "opportunity": "@ref:OPP-2026-00005",
+    "outcome": "busy"
    },
-   "due_days": 91
+   "due_days": -1
   },
   {
-   "type": "crm_opportunity",
-   "reference": "OPP-2026-00005",
-   "subject_en": "Riyadh metro fit-out",
-   "subject_ar": "",
-   "state": "negotiation",
-   "priority": "",
-   "sensitivity": "",
-   "source": "referral",
-   "assigned": true,
-   "values": {
-    "account": "@ref:ACC-00004",
-    "currency": "sar",
-    "territory": "@ref:TERR-0004",
-    "competitors": "Demo competitor",
-    "description": "Demo record for the sales dashboard.",
-    "next_action": "Demo next action",
-    "probability": 60,
-    "requirement": "Demo requirement",
-    "exchange_rate": 1,
-    "decision_maker": "Demo decision maker",
-    "expected_value": 2400000,
-    "weighted_value": 1440000,
-    "estimated_value": 2400000,
-    "primary_contact": "@ref:CON-00004",
-    "opportunity_type": "new_business",
-    "forecast_category": "commit",
-    "expected_value_base": 2400000
-   },
-   "due_days": 91
-  },
-  {
-   "type": "crm_opportunity",
-   "reference": "OPP-2026-00006",
-   "subject_en": "NEOM site cabling",
-   "subject_ar": "",
-   "state": "discovery",
-   "priority": "",
-   "sensitivity": "",
-   "source": "exhibition",
-   "assigned": true,
-   "values": {
-    "account": "@ref:ACC-00004",
-    "currency": "sar",
-    "territory": "@ref:TERR-0005",
-    "description": "Demo record for the sales dashboard.",
-    "probability": 40,
-    "requirement": "Demo requirement",
-    "exchange_rate": 1,
-    "expected_value": 1750000,
-    "weighted_value": 700000,
-    "estimated_value": 1750000,
-    "primary_contact": "@ref:CON-00004",
-    "opportunity_type": "new_business",
-    "forecast_category": "best_case",
-    "expected_value_base": 1750000
-   },
-   "due_days": 91
-  },
-  {
-   "type": "crm_opportunity",
-   "reference": "OPP-2026-00007",
-   "subject_en": "Aramco control room",
-   "subject_ar": "",
-   "state": "negotiation",
-   "priority": "",
-   "sensitivity": "",
-   "source": "partner",
-   "assigned": true,
-   "values": {
-    "account": "@ref:ACC-00004",
-    "currency": "sar",
-    "territory": "@ref:TERR-0006",
-    "competitors": "Demo competitor",
-    "description": "Demo record for the sales dashboard.",
-    "next_action": "Demo next action",
-    "probability": 70,
-    "requirement": "Demo requirement",
-    "exchange_rate": 1,
-    "decision_maker": "Demo decision maker",
-    "expected_value": 3100000,
-    "weighted_value": 2170000,
-    "estimated_value": 3100000,
-    "primary_contact": "@ref:CON-00004",
-    "opportunity_type": "new_business",
-    "forecast_category": "commit",
-    "expected_value_base": 3100000
-   },
-   "due_days": 91
-  },
-  {
-   "type": "crm_opportunity",
-   "reference": "OPP-2026-00008",
-   "subject_en": "Jeddah port CCTV",
-   "subject_ar": "",
-   "state": "discovery",
-   "priority": "",
-   "sensitivity": "",
-   "source": "web_form",
-   "assigned": true,
-   "values": {
-    "account": "@ref:ACC-00004",
-    "currency": "sar",
-    "territory": "@ref:TERR-0005",
-    "description": "Demo record for the sales dashboard.",
-    "probability": 30,
-    "requirement": "Demo requirement",
-    "exchange_rate": 1,
-    "expected_value": 860000,
-    "weighted_value": 258000,
-    "estimated_value": 860000,
-    "primary_contact": "@ref:CON-00004",
-    "opportunity_type": "new_business",
-    "forecast_category": "pipeline",
-    "expected_value_base": 860000
-   },
-   "due_days": 91
-  },
-  {
-   "type": "crm_opportunity",
-   "reference": "OPP-2026-00009",
-   "subject_en": "Dammam depot radios",
-   "subject_ar": "",
-   "state": "new_opportunity",
-   "priority": "",
-   "sensitivity": "",
-   "source": "outbound",
-   "assigned": true,
-   "values": {
-    "account": "@ref:ACC-00004",
-    "currency": "sar",
-    "territory": "@ref:TERR-0006",
-    "description": "Demo record for the sales dashboard.",
-    "probability": 25,
-    "exchange_rate": 1,
-    "expected_value": 640000,
-    "weighted_value": 160000,
-    "estimated_value": 640000,
-    "opportunity_type": "new_business",
-    "forecast_category": "pipeline",
-    "expected_value_base": 640000
-   }
-  },
-  {
-   "type": "crm_opportunity",
-   "reference": "OPP-2026-00010",
-   "subject_en": "KAFD tenant network",
-   "subject_ar": "",
-   "state": "negotiation",
-   "priority": "",
-   "sensitivity": "",
-   "source": "campaign",
-   "assigned": true,
-   "values": {
-    "account": "@ref:ACC-00004",
-    "currency": "sar",
-    "territory": "@ref:TERR-0004",
-    "competitors": "Demo competitor",
-    "description": "Demo record for the sales dashboard.",
-    "next_action": "Demo next action",
-    "probability": 50,
-    "requirement": "Demo requirement",
-    "exchange_rate": 1,
-    "decision_maker": "Demo decision maker",
-    "expected_value": 1200000,
-    "weighted_value": 600000,
-    "estimated_value": 1200000,
-    "primary_contact": "@ref:CON-00004",
-    "opportunity_type": "new_business",
-    "forecast_category": "best_case",
-    "expected_value_base": 1200000
-   },
-   "due_days": 91
-  },
-  {
-   "type": "crm_opportunity",
-   "reference": "OPP-2026-00011",
-   "subject_en": "Qiddiya ticketing",
-   "subject_ar": "",
-   "state": "discovery",
-   "priority": "",
-   "sensitivity": "",
-   "source": "referral",
-   "assigned": true,
-   "values": {
-    "account": "@ref:ACC-00004",
-    "currency": "sar",
-    "territory": "@ref:TERR-0004",
-    "description": "Demo record for the sales dashboard.",
-    "probability": 35,
-    "requirement": "Demo requirement",
-    "exchange_rate": 1,
-    "expected_value": 980000,
-    "weighted_value": 343000,
-    "estimated_value": 980000,
-    "primary_contact": "@ref:CON-00004",
-    "opportunity_type": "new_business",
-    "forecast_category": "pipeline",
-    "expected_value_base": 980000
-   },
-   "due_days": 91
-  },
-  {
-   "type": "crm_opportunity",
-   "reference": "OPP-2026-00012",
-   "subject_en": "Red Sea resort paging",
-   "subject_ar": "",
-   "state": "new_opportunity",
-   "priority": "",
-   "sensitivity": "",
-   "source": "web_form",
-   "assigned": true,
-   "values": {
-    "account": "@ref:ACC-00004",
-    "currency": "sar",
-    "territory": "@ref:TERR-0005",
-    "description": "Demo record for the sales dashboard.",
-    "probability": 20,
-    "exchange_rate": 1,
-    "expected_value": 720000,
-    "weighted_value": 144000,
-    "estimated_value": 720000,
-    "opportunity_type": "new_business",
-    "forecast_category": "pipeline",
-    "expected_value_base": 720000
-   }
-  },
-  {
-   "type": "crm_opportunity",
-   "reference": "OPP-2026-00013",
-   "subject_en": "Tabuk logistics hub",
-   "subject_ar": "",
-   "state": "won",
-   "priority": "",
-   "sensitivity": "",
-   "source": "partner",
-   "assigned": true,
-   "values": {
-    "account": "@ref:ACC-00004",
-    "currency": "sar",
-    "territory": "@ref:TERR-0006",
-    "win_reason": "solution_fit",
-    "competitors": "Demo competitor",
-    "description": "Demo record for the sales dashboard.",
-    "final_value": 1450000,
-    "next_action": "Demo next action",
-    "probability": 90,
-    "requirement": "Demo requirement",
-    "exchange_rate": 1,
-    "decision_maker": "Demo decision maker",
-    "expected_value": 1450000,
-    "weighted_value": 1305000,
-    "estimated_value": 1450000,
-    "primary_contact": "@ref:CON-00004",
-    "opportunity_type": "new_business",
-    "forecast_category": "closed_won",
-    "expected_order_date": "@days:106",
-    "expected_value_base": 1450000
-   },
-   "due_days": 91,
-   "closed_days": -7
-  },
-  {
-   "type": "crm_opportunity",
-   "reference": "OPP-2026-00014",
-   "subject_en": "Madinah bus fleet",
-   "subject_ar": "",
-   "state": "won",
-   "priority": "",
-   "sensitivity": "",
-   "source": "referral",
-   "assigned": true,
-   "values": {
-    "account": "@ref:ACC-00004",
-    "currency": "sar",
-    "territory": "@ref:TERR-0004",
-    "win_reason": "price",
-    "competitors": "Demo competitor",
-    "description": "Demo record for the sales dashboard.",
-    "final_value": 890000,
-    "next_action": "Demo next action",
-    "probability": 90,
-    "requirement": "Demo requirement",
-    "exchange_rate": 1,
-    "decision_maker": "Demo decision maker",
-    "expected_value": 890000,
-    "weighted_value": 801000,
-    "estimated_value": 890000,
-    "primary_contact": "@ref:CON-00004",
-    "opportunity_type": "new_business",
-    "forecast_category": "closed_won",
-    "expected_order_date": "@days:106",
-    "expected_value_base": 890000
-   },
-   "due_days": 91,
-   "closed_days": -7
-  },
-  {
-   "type": "crm_opportunity",
-   "reference": "OPP-2026-00015",
-   "subject_en": "Hail water authority",
-   "subject_ar": "",
-   "state": "won",
-   "priority": "",
-   "sensitivity": "",
-   "source": "exhibition",
-   "assigned": true,
-   "values": {
-    "account": "@ref:ACC-00004",
-    "currency": "sar",
-    "territory": "@ref:TERR-0005",
-    "win_reason": "relationship",
-    "competitors": "Demo competitor",
-    "description": "Demo record for the sales dashboard.",
-    "final_value": 530000,
-    "next_action": "Demo next action",
-    "probability": 90,
-    "requirement": "Demo requirement",
-    "exchange_rate": 1,
-    "decision_maker": "Demo decision maker",
-    "expected_value": 530000,
-    "weighted_value": 477000,
-    "estimated_value": 530000,
-    "primary_contact": "@ref:CON-00004",
-    "opportunity_type": "new_business",
-    "forecast_category": "closed_won",
-    "expected_order_date": "@days:106",
-    "expected_value_base": 530000
-   },
-   "due_days": 91,
-   "closed_days": -7
-  },
-  {
-   "type": "crm_opportunity",
-   "reference": "OPP-2026-00016",
-   "subject_en": "Asir municipality radios",
-   "subject_ar": "",
-   "state": "lost",
-   "priority": "",
-   "sensitivity": "",
-   "source": "outbound",
-   "assigned": true,
-   "values": {
-    "account": "@ref:ACC-00004",
-    "currency": "sar",
-    "territory": "@ref:TERR-0006",
-    "description": "Demo record for the sales dashboard.",
-    "lost_reason": "price",
-    "probability": 10,
-    "requirement": "Demo requirement",
-    "lost_remarks": "Demo remarks",
-    "exchange_rate": 1,
-    "expected_value": 410000,
-    "weighted_value": 41000,
-    "estimated_value": 410000,
-    "primary_contact": "@ref:CON-00004",
-    "opportunity_type": "new_business",
-    "forecast_category": "closed_lost",
-    "expected_value_base": 410000
-   },
-   "due_days": 91,
-   "closed_days": -7
-  },
-  {
-   "type": "crm_opportunity",
-   "reference": "OPP-2026-00017",
-   "subject_en": "Najran clinic paging",
-   "subject_ar": "",
-   "state": "lost",
-   "priority": "",
-   "sensitivity": "",
-   "source": "web_form",
-   "assigned": true,
-   "values": {
-    "account": "@ref:ACC-00004",
-    "currency": "sar",
-    "territory": "@ref:TERR-0005",
-    "description": "Demo record for the sales dashboard.",
-    "lost_reason": "competitor",
-    "probability": 10,
-    "requirement": "Demo requirement",
-    "lost_remarks": "Demo remarks",
-    "exchange_rate": 1,
-    "expected_value": 295000,
-    "weighted_value": 29500,
-    "estimated_value": 295000,
-    "primary_contact": "@ref:CON-00004",
-    "opportunity_type": "new_business",
-    "forecast_category": "closed_lost",
-    "expected_value_base": 295000
-   },
-   "due_days": 91,
-   "closed_days": -7
-  },
-  {
-   "type": "crm_sales_team",
-   "reference": "TEAM-0003",
-   "subject_en": "Enterprise Sales",
+   "type": "crm_call_log",
+   "reference": "CALL-00011",
+   "subject_en": "Inbound call with Hessa Al Dossari",
    "subject_ar": "",
    "state": "active",
    "priority": "",
@@ -1857,76 +2110,55 @@
    "source": "",
    "assigned": true,
    "values": {
-    "active": true
-   }
-  },
-  {
-   "type": "crm_sales_team",
-   "reference": "TEAM-0006",
-   "subject_en": "Mid-Market Sales",
-   "subject_ar": "",
-   "state": "active",
-   "priority": "",
-   "sensitivity": "",
-   "source": "",
-   "assigned": true,
-   "values": {
-    "active": true,
-    "territories": []
-   }
-  },
-  {
-   "type": "crm_sales_team",
-   "reference": "TEAM-0007",
-   "subject_en": "Public Sector Sales",
-   "subject_ar": "",
-   "state": "active",
-   "priority": "",
-   "sensitivity": "",
-   "source": "",
-   "assigned": true,
-   "values": {
-    "active": true,
-    "territories": []
-   }
+    "account": "@ref:ACC-00004",
+    "call_time": "@days:-2@time:14:30",
+    "contact": "@ref:CON-00004",
+    "direction": "inbound",
+    "duration_min": 11,
+    "next_action": "Collect the signed framework agreement",
+    "notes": "Procurement confirmed the framework is with legal for signature.",
+    "opportunity": "@ref:OPP-2026-00003",
+    "outcome": "connected"
+   },
+   "due_days": 1
   },
   {
    "type": "crm_task",
    "reference": "TSK-00005",
    "subject_en": "Send revised pricing sheet",
    "subject_ar": "",
-   "state": "open",
+   "state": "in_progress",
    "priority": "high",
    "sensitivity": "",
    "source": "",
    "assigned": true,
    "values": {
-    "task_type": "follow_up",
+    "completion_pct": 50,
+    "description": "Rebuild the sheet around the two open commercial points.",
+    "related_record": "@ref:OPP-2026-00005",
     "start_date": "@days:-6",
-    "description": "Demo record for the walkthrough.",
-    "completion_pct": 0,
-    "related_record": "@ref:OPP-2026-00005"
+    "task_type": "follow_up"
    },
-   "due_days": -5
+   "due_days": -2
   },
   {
    "type": "crm_task",
    "reference": "TSK-00006",
    "subject_en": "Prepare demo environment",
    "subject_ar": "",
-   "state": "open",
-   "priority": "high",
+   "state": "in_progress",
+   "priority": "medium",
    "sensitivity": "",
    "source": "",
    "assigned": true,
    "values": {
-    "task_type": "demo_preparation",
-    "start_date": "@days:-5",
-    "description": "Demo record for the walkthrough.",
     "completion_pct": 40,
-    "related_record": "@ref:OPP-2026-00010"
+    "description": "Tenant billing data loaded; forecasting still to set up.",
+    "related_record": "@ref:OPP-2026-00010",
+    "start_date": "@days:-5",
+    "task_type": "demo_preparation"
    },
-   "due_days": -4
+   "due_days": 1
   },
   {
    "type": "crm_task",
@@ -1939,13 +2171,13 @@
    "source": "",
    "assigned": true,
    "values": {
-    "task_type": "to_do",
+    "completion_pct": 0,
+    "description": "Needs the plant's current rack and network inventory.",
+    "related_record": "@ref:OPP-2026-00007",
     "start_date": "@days:-4",
-    "description": "Demo record for the walkthrough.",
-    "completion_pct": 20,
-    "related_record": "@ref:OPP-2026-00007"
+    "task_type": "to_do"
    },
-   "due_days": -3
+   "due_days": -1
   },
   {
    "type": "crm_task",
@@ -1958,32 +2190,32 @@
    "source": "",
    "assigned": true,
    "values": {
-    "task_type": "follow_up",
-    "start_date": "@days:-3",
-    "description": "Demo record for the walkthrough.",
     "completion_pct": 0,
-    "related_record": "@ref:OPP-2026-00011"
+    "description": "Tender schedule closes at the end of the month.",
+    "related_record": "@ref:OPP-2026-00011",
+    "start_date": "@days:-3",
+    "task_type": "follow_up"
    },
-   "due_days": -2
+   "due_days": 2
   },
   {
    "type": "crm_task",
    "reference": "TSK-00009",
    "subject_en": "Draft the statement of work",
    "subject_ar": "",
-   "state": "open",
-   "priority": "medium",
+   "state": "in_progress",
+   "priority": "high",
    "sensitivity": "",
    "source": "",
    "assigned": true,
    "values": {
-    "task_type": "to_do",
+    "completion_pct": 70,
+    "description": "Eighteen-month phasing drafted; commercial terms outstanding.",
+    "related_record": "@ref:OPP-2026-00003",
     "start_date": "@days:-1",
-    "description": "Demo record for the walkthrough.",
-    "completion_pct": 60,
-    "related_record": "@ref:OPP-2026-00013"
+    "task_type": "to_do"
    },
-   "due_days": 0
+   "due_days": 3
   },
   {
    "type": "crm_task",
@@ -1996,32 +2228,34 @@
    "source": "",
    "assigned": true,
    "values": {
-    "task_type": "reminder",
-    "start_date": "@days:0",
-    "description": "Demo record for the walkthrough.",
     "completion_pct": 0,
-    "related_record": "@ref:OPP-2026-00008"
+    "description": "Rebook after the shutdown that cancelled the first attempt.",
+    "related_record": "@ref:OPP-2026-00008",
+    "start_date": "@days:0",
+    "task_type": "reminder"
    },
-   "due_days": 1
+   "due_days": 5
   },
   {
    "type": "crm_task",
    "reference": "TSK-00011",
    "subject_en": "Confirm delivery window",
    "subject_ar": "",
-   "state": "open",
+   "state": "completed",
    "priority": "medium",
    "sensitivity": "",
    "source": "",
    "assigned": true,
    "values": {
-    "task_type": "follow_up",
-    "start_date": "@days:1",
-    "description": "Demo record for the walkthrough.",
-    "completion_pct": 0,
-    "related_record": "@ref:OPP-2026-00009"
+    "completion_pct": 100,
+    "description": "Agree the handset delivery dates with the plant.",
+    "outcome": "Delivered in two batches around the kiln shutdown.",
+    "related_record": "@ref:OPP-2026-00013",
+    "start_date": "@days:-40",
+    "task_type": "follow_up"
    },
-   "due_days": 2
+   "due_days": -33,
+   "closed_days": -33
   },
   {
    "type": "crm_task",
@@ -2034,90 +2268,108 @@
    "source": "",
    "assigned": true,
    "values": {
-    "task_type": "to_do",
+    "completion_pct": 0,
+    "description": "Refresh the Odoo comparison before the technical session.",
+    "related_record": "@ref:OPP-2026-00006",
     "start_date": "@days:3",
-    "description": "Demo record for the walkthrough.",
-    "completion_pct": 80,
-    "related_record": "@ref:OPP-2026-00006"
+    "task_type": "to_do"
    },
-   "due_days": 4
+   "due_days": 9
   },
   {
    "type": "crm_task",
    "reference": "TSK-00013",
    "subject_en": "Schedule the contract review",
    "subject_ar": "",
-   "state": "open",
+   "state": "completed",
    "priority": "medium",
    "sensitivity": "",
    "source": "",
    "assigned": true,
    "values": {
-    "task_type": "reminder",
-    "start_date": "@days:5",
-    "description": "Demo record for the walkthrough.",
-    "completion_pct": 0,
-    "related_record": "@ref:OPP-2026-00015"
+    "completion_pct": 100,
+    "description": "Get the trust's legal counsel on the call.",
+    "outcome": "Reviewed and signed; no changes requested.",
+    "related_record": "@ref:OPP-2026-00015",
+    "start_date": "@days:-58",
+    "task_type": "reminder"
    },
-   "due_days": 6
+   "due_days": -52,
+   "closed_days": -52
   },
   {
    "type": "crm_task",
    "reference": "TSK-00014",
    "subject_en": "Close out the pilot feedback",
    "subject_ar": "",
-   "state": "open",
-   "priority": "high",
+   "state": "cancelled",
+   "priority": "low",
    "sensitivity": "",
    "source": "",
    "assigned": true,
    "values": {
-    "task_type": "to_do",
-    "start_date": "@days:7",
-    "description": "Demo record for the walkthrough.",
-    "completion_pct": 10,
-    "related_record": "@ref:OPP-2026-00012"
+    "completion_pct": 20,
+    "description": "Collect what the branches thought of the pilot.",
+    "outcome": "Dropped when the deal was lost on price.",
+    "related_record": "@ref:OPP-2026-00016",
+    "start_date": "@days:-25",
+    "task_type": "to_do"
    },
-   "due_days": 8
-  },
-  {
-   "type": "crm_territory",
-   "reference": "TERR-0004",
-   "subject_en": "Central Region",
-   "subject_ar": "",
-   "state": "active",
-   "priority": "",
-   "sensitivity": "",
-   "source": "",
-   "assigned": true,
-   "values": {}
-  },
-  {
-   "type": "crm_territory",
-   "reference": "TERR-0005",
-   "subject_en": "Western Region",
-   "subject_ar": "",
-   "state": "active",
-   "priority": "",
-   "sensitivity": "",
-   "source": "",
-   "assigned": true,
-   "values": {}
-  },
-  {
-   "type": "crm_territory",
-   "reference": "TERR-0006",
-   "subject_en": "Eastern Region",
-   "subject_ar": "",
-   "state": "active",
-   "priority": "",
-   "sensitivity": "",
-   "source": "",
-   "assigned": true,
-   "values": {}
+   "due_days": -18,
+   "closed_days": -18
   }
  ],
  "links": [
+  {
+   "key": "crm_f_account_primary_contact",
+   "from_ref": "ACC-00003",
+   "to_ref": "CON-00003"
+  },
+  {
+   "key": "crm_f_account_primary_contact",
+   "from_ref": "ACC-00004",
+   "to_ref": "CON-00004"
+  },
+  {
+   "key": "crm_f_account_primary_contact",
+   "from_ref": "ACC-00005",
+   "to_ref": "CON-00005"
+  },
+  {
+   "key": "crm_f_account_primary_contact",
+   "from_ref": "ACC-00006",
+   "to_ref": "CON-00007"
+  },
+  {
+   "key": "crm_f_account_primary_contact",
+   "from_ref": "ACC-00007",
+   "to_ref": "CON-00008"
+  },
+  {
+   "key": "crm_f_account_primary_contact",
+   "from_ref": "ACC-00008",
+   "to_ref": "CON-00009"
+  },
+  {
+   "key": "crm_f_account_primary_contact",
+   "from_ref": "ACC-00009",
+   "to_ref": "CON-00010"
+  },
+  {
+   "key": "crm_f_account_primary_contact",
+   "from_ref": "ACC-00010",
+   "to_ref": "CON-00011"
+  },
+  {
+   "key": "crm_f_account_sales_team",
+   "from_ref": "ACC-00003",
+   "to_ref": "TEAM-0003"
+  },
+  {
+   "key": "crm_f_account_sales_team",
+   "from_ref": "ACC-00004",
+   "to_ref": "TEAM-0003"
+  },
   {
    "key": "crm_f_account_sales_team",
    "from_ref": "ACC-00005",
@@ -2126,12 +2378,12 @@
   {
    "key": "crm_f_account_sales_team",
    "from_ref": "ACC-00006",
-   "to_ref": "TEAM-0003"
+   "to_ref": "TEAM-0006"
   },
   {
    "key": "crm_f_account_sales_team",
    "from_ref": "ACC-00007",
-   "to_ref": "TEAM-0003"
+   "to_ref": "TEAM-0006"
   },
   {
    "key": "crm_f_account_sales_team",
@@ -2141,12 +2393,22 @@
   {
    "key": "crm_f_account_sales_team",
    "from_ref": "ACC-00009",
-   "to_ref": "TEAM-0003"
+   "to_ref": "TEAM-0007"
   },
   {
    "key": "crm_f_account_sales_team",
    "from_ref": "ACC-00010",
-   "to_ref": "TEAM-0003"
+   "to_ref": "TEAM-0006"
+  },
+  {
+   "key": "crm_f_account_territory",
+   "from_ref": "ACC-00003",
+   "to_ref": "TERR-0004"
+  },
+  {
+   "key": "crm_f_account_territory",
+   "from_ref": "ACC-00004",
+   "to_ref": "TERR-0006"
   },
   {
    "key": "crm_f_account_territory",
@@ -2221,12 +2483,12 @@
   {
    "key": "crm_f_call_log_account",
    "from_ref": "CALL-00010",
-   "to_ref": "ACC-00005"
+   "to_ref": "ACC-00003"
   },
   {
    "key": "crm_f_call_log_account",
    "from_ref": "CALL-00011",
-   "to_ref": "ACC-00007"
+   "to_ref": "ACC-00004"
   },
   {
    "key": "crm_f_call_log_contact",
@@ -2271,12 +2533,62 @@
   {
    "key": "crm_f_call_log_contact",
    "from_ref": "CALL-00010",
-   "to_ref": "CON-00005"
+   "to_ref": "CON-00003"
   },
   {
    "key": "crm_f_call_log_contact",
    "from_ref": "CALL-00011",
-   "to_ref": "CON-00008"
+   "to_ref": "CON-00004"
+  },
+  {
+   "key": "crm_f_call_log_opportunity",
+   "from_ref": "CALL-00002",
+   "to_ref": "OPP-2026-00012"
+  },
+  {
+   "key": "crm_f_call_log_opportunity",
+   "from_ref": "CALL-00003",
+   "to_ref": "OPP-2026-00014"
+  },
+  {
+   "key": "crm_f_call_log_opportunity",
+   "from_ref": "CALL-00004",
+   "to_ref": "OPP-2026-00006"
+  },
+  {
+   "key": "crm_f_call_log_opportunity",
+   "from_ref": "CALL-00005",
+   "to_ref": "OPP-2026-00010"
+  },
+  {
+   "key": "crm_f_call_log_opportunity",
+   "from_ref": "CALL-00006",
+   "to_ref": "OPP-2026-00007"
+  },
+  {
+   "key": "crm_f_call_log_opportunity",
+   "from_ref": "CALL-00007",
+   "to_ref": "OPP-2026-00011"
+  },
+  {
+   "key": "crm_f_call_log_opportunity",
+   "from_ref": "CALL-00008",
+   "to_ref": "OPP-2026-00015"
+  },
+  {
+   "key": "crm_f_call_log_opportunity",
+   "from_ref": "CALL-00009",
+   "to_ref": "OPP-2026-00008"
+  },
+  {
+   "key": "crm_f_call_log_opportunity",
+   "from_ref": "CALL-00010",
+   "to_ref": "OPP-2026-00005"
+  },
+  {
+   "key": "crm_f_call_log_opportunity",
+   "from_ref": "CALL-00011",
+   "to_ref": "OPP-2026-00003"
   },
   {
    "key": "crm_f_campaign_territory",
@@ -2297,6 +2609,16 @@
    "key": "crm_f_campaign_territory",
    "from_ref": "CMP-2026-006",
    "to_ref": "TERR-0006"
+  },
+  {
+   "key": "crm_f_contact_account",
+   "from_ref": "CON-00003",
+   "to_ref": "ACC-00003"
+  },
+  {
+   "key": "crm_f_contact_account",
+   "from_ref": "CON-00004",
+   "to_ref": "ACC-00004"
   },
   {
    "key": "crm_f_contact_account",
@@ -2339,6 +2661,56 @@
    "to_ref": "ACC-00008"
   },
   {
+   "key": "crm_f_contact_source_lead",
+   "from_ref": "CON-00011",
+   "to_ref": "LEAD-2026-00011"
+  },
+  {
+   "key": "crm_f_lead_account",
+   "from_ref": "LEAD-2026-00011",
+   "to_ref": "ACC-00010"
+  },
+  {
+   "key": "crm_f_lead_campaign",
+   "from_ref": "LEAD-2026-00003",
+   "to_ref": "CMP-2026-004"
+  },
+  {
+   "key": "crm_f_lead_campaign",
+   "from_ref": "LEAD-2026-00006",
+   "to_ref": "CMP-2026-003"
+  },
+  {
+   "key": "crm_f_lead_campaign",
+   "from_ref": "LEAD-2026-00011",
+   "to_ref": "CMP-2026-006"
+  },
+  {
+   "key": "crm_f_lead_contact",
+   "from_ref": "LEAD-2026-00011",
+   "to_ref": "CON-00011"
+  },
+  {
+   "key": "crm_f_lead_opportunity",
+   "from_ref": "LEAD-2026-00011",
+   "to_ref": "OPP-2026-00015"
+  },
+  {
+   "key": "crm_f_lead_sales_team",
+   "from_ref": "LEAD-2026-00003",
+   "to_ref": "TEAM-0003"
+  },
+  {
+   "key": "crm_f_lead_sales_team",
+   "from_ref": "LEAD-2026-00004",
+   "to_ref": "TEAM-0006"
+  },
+  {
+   "key": "crm_f_lead_sales_team",
+   "from_ref": "LEAD-2026-00005",
+   "to_ref": "TEAM-0006"
+  },
+  {
    "key": "crm_f_lead_sales_team",
    "from_ref": "LEAD-2026-00006",
    "to_ref": "TEAM-0003"
@@ -2346,7 +2718,7 @@
   {
    "key": "crm_f_lead_sales_team",
    "from_ref": "LEAD-2026-00007",
-   "to_ref": "TEAM-0003"
+   "to_ref": "TEAM-0006"
   },
   {
    "key": "crm_f_lead_sales_team",
@@ -2361,17 +2733,17 @@
   {
    "key": "crm_f_lead_sales_team",
    "from_ref": "LEAD-2026-00010",
-   "to_ref": "TEAM-0003"
+   "to_ref": "TEAM-0006"
   },
   {
    "key": "crm_f_lead_sales_team",
    "from_ref": "LEAD-2026-00011",
-   "to_ref": "TEAM-0003"
+   "to_ref": "TEAM-0006"
   },
   {
    "key": "crm_f_lead_sales_team",
    "from_ref": "LEAD-2026-00012",
-   "to_ref": "TEAM-0003"
+   "to_ref": "TEAM-0006"
   },
   {
    "key": "crm_f_lead_sales_team",
@@ -2381,12 +2753,27 @@
   {
    "key": "crm_f_lead_sales_team",
    "from_ref": "LEAD-2026-00014",
-   "to_ref": "TEAM-0003"
+   "to_ref": "TEAM-0006"
   },
   {
    "key": "crm_f_lead_sales_team",
    "from_ref": "LEAD-2026-00015",
-   "to_ref": "TEAM-0003"
+   "to_ref": "TEAM-0007"
+  },
+  {
+   "key": "crm_f_lead_territory",
+   "from_ref": "LEAD-2026-00003",
+   "to_ref": "TERR-0006"
+  },
+  {
+   "key": "crm_f_lead_territory",
+   "from_ref": "LEAD-2026-00004",
+   "to_ref": "TERR-0005"
+  },
+  {
+   "key": "crm_f_lead_territory",
+   "from_ref": "LEAD-2026-00005",
+   "to_ref": "TERR-0004"
   },
   {
    "key": "crm_f_lead_territory",
@@ -2416,7 +2803,7 @@
   {
    "key": "crm_f_lead_territory",
    "from_ref": "LEAD-2026-00011",
-   "to_ref": "TERR-0004"
+   "to_ref": "TERR-0005"
   },
   {
    "key": "crm_f_lead_territory",
@@ -2431,7 +2818,7 @@
   {
    "key": "crm_f_lead_territory",
    "from_ref": "LEAD-2026-00014",
-   "to_ref": "TERR-0006"
+   "to_ref": "TERR-0005"
   },
   {
    "key": "crm_f_lead_territory",
@@ -2466,12 +2853,12 @@
   {
    "key": "crm_f_meeting_account",
    "from_ref": "MTG-00008",
-   "to_ref": "ACC-00010"
+   "to_ref": "ACC-00004"
   },
   {
    "key": "crm_f_meeting_opportunity",
    "from_ref": "MTG-00003",
-   "to_ref": "OPP-2026-00005"
+   "to_ref": "OPP-2026-00014"
   },
   {
    "key": "crm_f_meeting_opportunity",
@@ -2481,7 +2868,7 @@
   {
    "key": "crm_f_meeting_opportunity",
    "from_ref": "MTG-00005",
-   "to_ref": "OPP-2026-00007"
+   "to_ref": "OPP-2026-00008"
   },
   {
    "key": "crm_f_meeting_opportunity",
@@ -2491,12 +2878,17 @@
   {
    "key": "crm_f_meeting_opportunity",
    "from_ref": "MTG-00007",
-   "to_ref": "OPP-2026-00013"
+   "to_ref": "OPP-2026-00006"
   },
   {
    "key": "crm_f_meeting_opportunity",
    "from_ref": "MTG-00008",
-   "to_ref": "OPP-2026-00015"
+   "to_ref": "OPP-2026-00003"
+  },
+  {
+   "key": "crm_f_opportunity_account",
+   "from_ref": "OPP-2026-00003",
+   "to_ref": "ACC-00004"
   },
   {
    "key": "crm_f_opportunity_account",
@@ -2506,22 +2898,22 @@
   {
    "key": "crm_f_opportunity_account",
    "from_ref": "OPP-2026-00005",
-   "to_ref": "ACC-00004"
+   "to_ref": "ACC-00003"
   },
   {
    "key": "crm_f_opportunity_account",
    "from_ref": "OPP-2026-00006",
-   "to_ref": "ACC-00004"
+   "to_ref": "ACC-00006"
   },
   {
    "key": "crm_f_opportunity_account",
    "from_ref": "OPP-2026-00007",
-   "to_ref": "ACC-00004"
+   "to_ref": "ACC-00008"
   },
   {
    "key": "crm_f_opportunity_account",
    "from_ref": "OPP-2026-00008",
-   "to_ref": "ACC-00004"
+   "to_ref": "ACC-00008"
   },
   {
    "key": "crm_f_opportunity_account",
@@ -2531,42 +2923,277 @@
   {
    "key": "crm_f_opportunity_account",
    "from_ref": "OPP-2026-00010",
-   "to_ref": "ACC-00004"
+   "to_ref": "ACC-00007"
   },
   {
    "key": "crm_f_opportunity_account",
    "from_ref": "OPP-2026-00011",
-   "to_ref": "ACC-00004"
+   "to_ref": "ACC-00009"
   },
   {
    "key": "crm_f_opportunity_account",
    "from_ref": "OPP-2026-00012",
-   "to_ref": "ACC-00004"
+   "to_ref": "ACC-00005"
   },
   {
    "key": "crm_f_opportunity_account",
    "from_ref": "OPP-2026-00013",
-   "to_ref": "ACC-00004"
+   "to_ref": "ACC-00006"
   },
   {
    "key": "crm_f_opportunity_account",
    "from_ref": "OPP-2026-00014",
-   "to_ref": "ACC-00004"
+   "to_ref": "ACC-00005"
   },
   {
    "key": "crm_f_opportunity_account",
    "from_ref": "OPP-2026-00015",
-   "to_ref": "ACC-00004"
+   "to_ref": "ACC-00010"
   },
   {
    "key": "crm_f_opportunity_account",
    "from_ref": "OPP-2026-00016",
-   "to_ref": "ACC-00004"
+   "to_ref": "ACC-00007"
   },
   {
    "key": "crm_f_opportunity_account",
    "from_ref": "OPP-2026-00017",
-   "to_ref": "ACC-00004"
+   "to_ref": "ACC-00003"
+  },
+  {
+   "key": "crm_f_opportunity_campaign",
+   "from_ref": "OPP-2026-00006",
+   "to_ref": "CMP-2026-003"
+  },
+  {
+   "key": "crm_f_opportunity_campaign",
+   "from_ref": "OPP-2026-00010",
+   "to_ref": "CMP-2026-004"
+  },
+  {
+   "key": "crm_f_opportunity_campaign",
+   "from_ref": "OPP-2026-00011",
+   "to_ref": "CMP-2026-006"
+  },
+  {
+   "key": "crm_f_opportunity_campaign",
+   "from_ref": "OPP-2026-00015",
+   "to_ref": "CMP-2026-006"
+  },
+  {
+   "key": "crm_f_opportunity_decision_maker",
+   "from_ref": "OPP-2026-00003",
+   "to_ref": "CON-00004"
+  },
+  {
+   "key": "crm_f_opportunity_decision_maker",
+   "from_ref": "OPP-2026-00005",
+   "to_ref": "CON-00003"
+  },
+  {
+   "key": "crm_f_opportunity_decision_maker",
+   "from_ref": "OPP-2026-00007",
+   "to_ref": "CON-00009"
+  },
+  {
+   "key": "crm_f_opportunity_decision_maker",
+   "from_ref": "OPP-2026-00010",
+   "to_ref": "CON-00008"
+  },
+  {
+   "key": "crm_f_opportunity_decision_maker",
+   "from_ref": "OPP-2026-00011",
+   "to_ref": "CON-00010"
+  },
+  {
+   "key": "crm_f_opportunity_decision_maker",
+   "from_ref": "OPP-2026-00013",
+   "to_ref": "CON-00007"
+  },
+  {
+   "key": "crm_f_opportunity_decision_maker",
+   "from_ref": "OPP-2026-00014",
+   "to_ref": "CON-00005"
+  },
+  {
+   "key": "crm_f_opportunity_decision_maker",
+   "from_ref": "OPP-2026-00015",
+   "to_ref": "CON-00011"
+  },
+  {
+   "key": "crm_f_opportunity_decision_maker",
+   "from_ref": "OPP-2026-00016",
+   "to_ref": "CON-00008"
+  },
+  {
+   "key": "crm_f_opportunity_decision_maker",
+   "from_ref": "OPP-2026-00017",
+   "to_ref": "CON-00003"
+  },
+  {
+   "key": "crm_f_opportunity_lead",
+   "from_ref": "OPP-2026-00015",
+   "to_ref": "LEAD-2026-00011"
+  },
+  {
+   "key": "crm_f_opportunity_primary_contact",
+   "from_ref": "OPP-2026-00003",
+   "to_ref": "CON-00004"
+  },
+  {
+   "key": "crm_f_opportunity_primary_contact",
+   "from_ref": "OPP-2026-00004",
+   "to_ref": "CON-00003"
+  },
+  {
+   "key": "crm_f_opportunity_primary_contact",
+   "from_ref": "OPP-2026-00005",
+   "to_ref": "CON-00003"
+  },
+  {
+   "key": "crm_f_opportunity_primary_contact",
+   "from_ref": "OPP-2026-00006",
+   "to_ref": "CON-00007"
+  },
+  {
+   "key": "crm_f_opportunity_primary_contact",
+   "from_ref": "OPP-2026-00007",
+   "to_ref": "CON-00012"
+  },
+  {
+   "key": "crm_f_opportunity_primary_contact",
+   "from_ref": "OPP-2026-00008",
+   "to_ref": "CON-00012"
+  },
+  {
+   "key": "crm_f_opportunity_primary_contact",
+   "from_ref": "OPP-2026-00009",
+   "to_ref": "CON-00004"
+  },
+  {
+   "key": "crm_f_opportunity_primary_contact",
+   "from_ref": "OPP-2026-00010",
+   "to_ref": "CON-00008"
+  },
+  {
+   "key": "crm_f_opportunity_primary_contact",
+   "from_ref": "OPP-2026-00011",
+   "to_ref": "CON-00010"
+  },
+  {
+   "key": "crm_f_opportunity_primary_contact",
+   "from_ref": "OPP-2026-00012",
+   "to_ref": "CON-00005"
+  },
+  {
+   "key": "crm_f_opportunity_primary_contact",
+   "from_ref": "OPP-2026-00013",
+   "to_ref": "CON-00007"
+  },
+  {
+   "key": "crm_f_opportunity_primary_contact",
+   "from_ref": "OPP-2026-00014",
+   "to_ref": "CON-00006"
+  },
+  {
+   "key": "crm_f_opportunity_primary_contact",
+   "from_ref": "OPP-2026-00015",
+   "to_ref": "CON-00011"
+  },
+  {
+   "key": "crm_f_opportunity_primary_contact",
+   "from_ref": "OPP-2026-00016",
+   "to_ref": "CON-00008"
+  },
+  {
+   "key": "crm_f_opportunity_primary_contact",
+   "from_ref": "OPP-2026-00017",
+   "to_ref": "CON-00003"
+  },
+  {
+   "key": "crm_f_opportunity_sales_team",
+   "from_ref": "OPP-2026-00003",
+   "to_ref": "TEAM-0003"
+  },
+  {
+   "key": "crm_f_opportunity_sales_team",
+   "from_ref": "OPP-2026-00004",
+   "to_ref": "TEAM-0003"
+  },
+  {
+   "key": "crm_f_opportunity_sales_team",
+   "from_ref": "OPP-2026-00005",
+   "to_ref": "TEAM-0003"
+  },
+  {
+   "key": "crm_f_opportunity_sales_team",
+   "from_ref": "OPP-2026-00006",
+   "to_ref": "TEAM-0006"
+  },
+  {
+   "key": "crm_f_opportunity_sales_team",
+   "from_ref": "OPP-2026-00007",
+   "to_ref": "TEAM-0003"
+  },
+  {
+   "key": "crm_f_opportunity_sales_team",
+   "from_ref": "OPP-2026-00008",
+   "to_ref": "TEAM-0003"
+  },
+  {
+   "key": "crm_f_opportunity_sales_team",
+   "from_ref": "OPP-2026-00009",
+   "to_ref": "TEAM-0003"
+  },
+  {
+   "key": "crm_f_opportunity_sales_team",
+   "from_ref": "OPP-2026-00010",
+   "to_ref": "TEAM-0006"
+  },
+  {
+   "key": "crm_f_opportunity_sales_team",
+   "from_ref": "OPP-2026-00011",
+   "to_ref": "TEAM-0007"
+  },
+  {
+   "key": "crm_f_opportunity_sales_team",
+   "from_ref": "OPP-2026-00012",
+   "to_ref": "TEAM-0003"
+  },
+  {
+   "key": "crm_f_opportunity_sales_team",
+   "from_ref": "OPP-2026-00013",
+   "to_ref": "TEAM-0006"
+  },
+  {
+   "key": "crm_f_opportunity_sales_team",
+   "from_ref": "OPP-2026-00014",
+   "to_ref": "TEAM-0003"
+  },
+  {
+   "key": "crm_f_opportunity_sales_team",
+   "from_ref": "OPP-2026-00015",
+   "to_ref": "TEAM-0006"
+  },
+  {
+   "key": "crm_f_opportunity_sales_team",
+   "from_ref": "OPP-2026-00016",
+   "to_ref": "TEAM-0006"
+  },
+  {
+   "key": "crm_f_opportunity_sales_team",
+   "from_ref": "OPP-2026-00017",
+   "to_ref": "TEAM-0003"
+  },
+  {
+   "key": "crm_f_opportunity_territory",
+   "from_ref": "OPP-2026-00003",
+   "to_ref": "TERR-0006"
+  },
+  {
+   "key": "crm_f_opportunity_territory",
+   "from_ref": "OPP-2026-00004",
+   "to_ref": "TERR-0004"
   },
   {
    "key": "crm_f_opportunity_territory",
@@ -2586,7 +3213,7 @@
   {
    "key": "crm_f_opportunity_territory",
    "from_ref": "OPP-2026-00008",
-   "to_ref": "TERR-0005"
+   "to_ref": "TERR-0006"
   },
   {
    "key": "crm_f_opportunity_territory",
@@ -2606,12 +3233,12 @@
   {
    "key": "crm_f_opportunity_territory",
    "from_ref": "OPP-2026-00012",
-   "to_ref": "TERR-0005"
+   "to_ref": "TERR-0004"
   },
   {
    "key": "crm_f_opportunity_territory",
    "from_ref": "OPP-2026-00013",
-   "to_ref": "TERR-0006"
+   "to_ref": "TERR-0005"
   },
   {
    "key": "crm_f_opportunity_territory",
@@ -2626,12 +3253,12 @@
   {
    "key": "crm_f_opportunity_territory",
    "from_ref": "OPP-2026-00016",
-   "to_ref": "TERR-0006"
+   "to_ref": "TERR-0004"
   },
   {
    "key": "crm_f_opportunity_territory",
    "from_ref": "OPP-2026-00017",
-   "to_ref": "TERR-0005"
+   "to_ref": "TERR-0004"
   },
   {
    "key": "crm_task_on",
@@ -2656,7 +3283,7 @@
   {
    "key": "crm_task_on",
    "from_ref": "TSK-00009",
-   "to_ref": "OPP-2026-00013"
+   "to_ref": "OPP-2026-00003"
   },
   {
    "key": "crm_task_on",
@@ -2666,7 +3293,7 @@
   {
    "key": "crm_task_on",
    "from_ref": "TSK-00011",
-   "to_ref": "OPP-2026-00009"
+   "to_ref": "OPP-2026-00013"
   },
   {
    "key": "crm_task_on",
@@ -2681,7 +3308,7 @@
   {
    "key": "crm_task_on",
    "from_ref": "TSK-00014",
-   "to_ref": "OPP-2026-00012"
+   "to_ref": "OPP-2026-00016"
   }
  ],
  "sequences": [
