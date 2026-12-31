@@ -81,6 +81,11 @@ type ReportRowSource interface {
 		sorting *models.ReportSortConfig,
 		page, limit int,
 	) ([]map[string]interface{}, int64, error)
+	// GetDataSources is here for the same reason FetchRows is: a print layout
+	// serves every record type, so its table cannot name columns, and when
+	// nothing else supplies them the renderer asks the data source what
+	// fields it has rather than printing an empty frame.
+	GetDataSources(ctx context.Context) []models.DataSourceInfo
 }
 
 // queryHandlerFn is the unified signature all data-source handlers must satisfy.

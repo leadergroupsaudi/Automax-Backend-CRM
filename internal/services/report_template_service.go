@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"strconv"
 	"strings"
@@ -259,6 +260,11 @@ func (s *reportTemplateService) GenerateReport(ctx context.Context, req *models.
 		applyTemplateOverrides(&templateConfig, req.Overrides)
 	}
 
+	// A layout serves every record type, so its table may carry no columns of
+	// its own. Overrides are the caller's own answer and win; this is what
+	// happens when there are none.
+	s.fillEmptyTableColumns(ctx, &templateConfig, req.DataSource, req.ReportID, userID)
+
 	// Debug: Print template elements
 	fmt.Printf("[GenerateReport] Template has %d elements\n", len(templateConfig.Elements))
 	for i, el := range templateConfig.Elements {
@@ -333,6 +339,12 @@ func (s *reportTemplateService) PreviewTemplate(ctx context.Context, template *m
 	if err != nil {
 		return nil, err
 	}
+
+	// Same reason as the generate path: a preview of a layout whose table is
+	// empty is a preview of nothing, and the builder has no report to name.
+	// No report is named on a preview, so no report is read: the builder is
+	// previewing a layout, and uuid.Nil never matches a creator.
+	s.fillEmptyTableColumns(ctx, template, dataSource, "", uuid.Nil)
 
 	return s.generatePDFFromTemplate(template, data, time.UTC)
 }
@@ -1075,10 +1087,30 @@ func (s *reportTemplateService) generateExcelFromTemplate(template *models.Templ
 // Helper functions
 
 func applyTemplateOverrides(template *models.TemplateConfig, overrides *models.TemplateOverrides) {
-	if template.Header == nil {
-		return
+	// The header loop used to guard the whole function, so a layout with no
+	// header silently ignored its column overrides too - a table has nothing
+	// to do with a header.
+	if template.Header != nil {
+		applyHeaderOverrides(template, overrides)
 	}
 
+	// Apply custom text overrides
+	if overrides.CustomTexts != nil {
+		for i, element := range template.Elements {
+			if text, ok := overrides.CustomTexts[element.ID]; ok && element.Type == "text" {
+				contentJSON, _ := json.Marshal(element.Content)
+				var content models.TextContent
+				json.Unmarshal(contentJSON, &content)
+				content.Text = text
+				template.Elements[i].Content = content
+			}
+		}
+	}
+
+	applyColumnOverrides(template, overrides.Columns)
+}
+
+func applyHeaderOverrides(template *models.TemplateConfig, overrides *models.TemplateOverrides) {
 	for i, element := range template.Header.Elements {
 		if element.Type == "text" {
 			contentJSON, _ := json.Marshal(element.Content)
@@ -1104,22 +1136,19 @@ func applyTemplateOverrides(template *models.TemplateConfig, overrides *models.T
 			template.Header.Elements[i].Content = content
 		}
 	}
+}
 
-	// Apply custom text overrides
-	if overrides.CustomTexts != nil {
-		for i, element := range template.Elements {
-			if text, ok := overrides.CustomTexts[element.ID]; ok && element.Type == "text" {
-				contentJSON, _ := json.Marshal(element.Content)
-				var content models.TextContent
-				json.Unmarshal(contentJSON, &content)
-				content.Text = text
-				template.Elements[i].Content = content
-			}
-		}
-	}
-
-	// Apply column overrides to table elements
-	if len(overrides.Columns) > 0 {
+// applyColumnOverrides puts a column set onto the layout's first table,
+// adding a table when the layout has none.
+//
+// Widths arrive as relative weights, whatever unit the caller thought in: a
+// saved report's columns are sized in screen pixels (120, 220, 180 ...), and
+// stamping those numbers on as percentages made every column wider than the
+// page it had to fit on. Normalising to a hundred keeps the caller's
+// proportions and gets the arithmetic right for both units.
+func applyColumnOverrides(template *models.TemplateConfig, columns []models.ColumnOverride) {
+	if len(columns) > 0 {
+		overrides := &models.TemplateOverrides{Columns: normalizeColumnWidths(columns)}
 		fmt.Printf("[applyTemplateOverrides] Applying %d column overrides to table\n", len(overrides.Columns))
 		tableFound := false
 		for i, element := range template.Elements {
@@ -1218,6 +1247,199 @@ func applyTemplateOverrides(template *models.TemplateConfig, overrides *models.T
 			fmt.Printf("[applyTemplateOverrides] Added new table element with %d columns\n", len(newColumns))
 		}
 	}
+}
+
+// normalizeColumnWidths rescales a column set's widths so they sum to a
+// hundred, which is what the renderer reads them as.
+//
+// A width of zero means "share what is left", and mixing that with weights is
+// a question with no good answer - a zero-weight column normalises to a column
+// of no width at all, which is an invisible column rather than an automatic
+// one. So a set with any zero in it goes entirely automatic, and the renderer
+// divides the page evenly.
+func normalizeColumnWidths(columns []models.ColumnOverride) []models.ColumnOverride {
+	total := 0
+	for _, col := range columns {
+		if col.Width <= 0 {
+			total = 0
+			break
+		}
+		total += col.Width
+	}
+
+	out := make([]models.ColumnOverride, len(columns))
+	copy(out, columns)
+	if total <= 0 {
+		for i := range out {
+			out[i].Width = 0
+		}
+		return out
+	}
+	for i := range out {
+		// Rounded, so the widths of a ten-column report still add up to the
+		// page rather than to ninety-six percent of it.
+		pct := (out[i].Width*200 + total) / (total * 2)
+		if pct < 1 {
+			pct = 1
+		}
+		out[i].Width = pct
+	}
+	return out
+}
+
+// templateFallbackColumnLimit caps how many columns the data-source fallback
+// puts on a page. A record type can declare forty fields, and forty columns on
+// A4 is a grey smear; the saved reports a reader actually prints carry six to
+// nine. fillEmptyTableColumns logs what the cap left off, so it is never
+// silent.
+const templateFallbackColumnLimit = 8
+
+// fillEmptyTableColumns gives a layout's table its columns when nothing else
+// has.
+//
+// The seeded print layouts carry a table with no columns on purpose: one
+// layout serves every record type, so the columns can only come from whatever
+// is being printed. Until now the only thing that supplied them was
+// overrides.columns on the request - which the layout builder's own Export
+// button does not send - so printing a seeded layout produced a correct header
+// and footer wrapped around nothing at all.
+//
+// Preference follows how much the caller knows:
+//
+//  1. the saved report named by report_id: its fields, labels and widths
+//  2. the data source's own fields, as the column picker offers them, capped
+//
+// A table that already names its columns is left alone, and so is a layout
+// with no table in it: a fallback fills a gap, it does not invent a report.
+func (s *reportTemplateService) fillEmptyTableColumns(ctx context.Context, template *models.TemplateConfig, dataSource, reportID string, userID uuid.UUID) {
+	if !templateTableNeedsColumns(template) {
+		return
+	}
+	columns := s.savedReportColumns(ctx, reportID, dataSource, userID)
+	if len(columns) == 0 {
+		columns = s.dataSourceColumns(ctx, dataSource)
+	}
+	if len(columns) == 0 {
+		log.Printf("report layout: table has no columns and neither report %q nor data source %q could supply any", reportID, dataSource)
+		return
+	}
+	applyColumnOverrides(template, columns)
+}
+
+// templateTableNeedsColumns reports whether the layout's first table - the one
+// applyColumnOverrides writes to - is the empty kind.
+func templateTableNeedsColumns(template *models.TemplateConfig) bool {
+	for _, element := range template.Elements {
+		if element.Type != "table" {
+			continue
+		}
+		contentJSON, _ := json.Marshal(element.Content)
+		var content models.TableContent
+		if err := json.Unmarshal(contentJSON, &content); err != nil {
+			return false
+		}
+		return len(content.Columns) == 0
+	}
+	return false
+}
+
+// savedReportColumns reads the visible columns of the saved report the request
+// named, which is the closest thing to an answer the caller can give.
+//
+// A report built on another data source is refused: its fields do not exist in
+// these rows, so every column would print empty - and a page of empty columns
+// reads as broken data rather than as the wrong report. A report the caller
+// may not read is refused for the older reason: naming someone else's private
+// report and reading its columns off the printed page is still reading it.
+func (s *reportTemplateService) savedReportColumns(ctx context.Context, reportID, dataSource string, userID uuid.UUID) []models.ColumnOverride {
+	if reportID == "" || s.reportRepo == nil {
+		return nil
+	}
+	id, err := uuid.Parse(reportID)
+	if err != nil {
+		log.Printf("report layout: report_id %q is not a uuid: %v", reportID, err)
+		return nil
+	}
+	report, err := s.reportRepo.FindByID(ctx, id)
+	if err != nil || report == nil {
+		log.Printf("report layout: report %s could not be read: %v", id, err)
+		return nil
+	}
+	if err := assertReportVisible(report, userID); err != nil {
+		log.Printf("report layout: report %s was named by a caller who may not read it", id)
+		return nil
+	}
+	if dataSource != "" && report.DataSource != dataSource {
+		log.Printf("report layout: report %s is built on %q, not the %q being printed; its columns were not used", id, report.DataSource, dataSource)
+		return nil
+	}
+	if strings.TrimSpace(report.Columns) == "" {
+		return nil
+	}
+	var configs []models.ReportColumnConfig
+	if err := json.Unmarshal([]byte(report.Columns), &configs); err != nil {
+		log.Printf("report layout: columns of report %s are not readable: %v", id, err)
+		return nil
+	}
+
+	out := make([]models.ColumnOverride, 0, len(configs))
+	for _, col := range configs {
+		if !col.Visible {
+			continue
+		}
+		label := col.Label
+		if label == "" {
+			label = col.Field
+		}
+		out = append(out, models.ColumnOverride{Field: col.Field, Label: label, Width: col.Width})
+	}
+	return out
+}
+
+// templateFallbackSkippedFields are fields the picker offers but a default
+// print should not choose on the reader's behalf.
+//
+// subject_ar is the Arabic translation of the column beside it, so it spends
+// one of eight slots saying the same thing twice - and this renderer draws
+// with the core PDF fonts, which have no Arabic in them, so what it says comes
+// out as replacement glyphs. A report that asks for it by name still gets it.
+var templateFallbackSkippedFields = map[string]bool{
+	"subject_ar": true,
+}
+
+// dataSourceColumns is the last resort: the fields the column picker would
+// offer for this data source, in the order it offers them.
+func (s *reportTemplateService) dataSourceColumns(ctx context.Context, dataSource string) []models.ColumnOverride {
+	if s.rows == nil || dataSource == "" {
+		return nil
+	}
+	for _, source := range s.rows.GetDataSources(ctx) {
+		if source.Name != dataSource {
+			continue
+		}
+		fields := make([]models.DataSourceField, 0, len(source.Fields))
+		for _, field := range source.Fields {
+			if templateFallbackSkippedFields[field.Field] {
+				continue
+			}
+			fields = append(fields, field)
+		}
+		if dropped := len(fields) - templateFallbackColumnLimit; dropped > 0 {
+			fields = fields[:templateFallbackColumnLimit]
+			log.Printf("report layout: no report named, so %q prints its first %d fields and %d more are left off the page", dataSource, templateFallbackColumnLimit, dropped)
+		}
+		out := make([]models.ColumnOverride, 0, len(fields))
+		for _, field := range fields {
+			label := field.Label
+			if label == "" {
+				label = field.Field
+			}
+			out = append(out, models.ColumnOverride{Field: field.Field, Label: label})
+		}
+		return out
+	}
+	log.Printf("report layout: data source %q is not one this caller may report on, so it supplied no columns", dataSource)
+	return nil
 }
 
 // getMapKeys returns all keys from a map (for debugging)

@@ -303,7 +303,13 @@ type ReportTemplateFilter struct {
 
 // GenerateReportRequest for generating a report from template
 type GenerateReportRequest struct {
-	TemplateID string               `json:"template_id" validate:"required,uuid"`
+	TemplateID string `json:"template_id" validate:"required,uuid"`
+	// ReportID names the saved report being printed, and is optional: a
+	// layout is printed against a data source, not against a report. When it
+	// is set and the layout's table carries no columns of its own, the report
+	// supplies them - its fields, its labels, its widths - so a saved report
+	// prints the same columns on paper that it shows on screen.
+	ReportID   string               `json:"report_id,omitempty"`
 	DataSource string               `json:"data_source" validate:"required"`
 	Filters    []ReportFilterConfig `json:"filters"`
 	Sorting    []ReportSortConfig   `json:"sorting"`
